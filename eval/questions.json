@@ -1,0 +1,39 @@
+{
+  "repository": "This project's own source, built by eval/make_eval_repo.py (six commits).",
+  "notes": "gold_files and gold_symbols name where the answer lives; line ranges are read from the checkout at evaluation time. must_include is a keyword proxy for answer correctness, not a judgement of the answer.",
+  "questions": [
+    {"id": "w01", "type": "where", "question": "Where are source files split into function and class chunks?", "gold_files": ["src/codeqa/chunking.py"], "gold_symbols": ["chunk_file"], "must_include": ["chunk_file"]},
+    {"id": "w02", "type": "where", "question": "Where is it decided that a file is skipped because it is minified or generated?", "gold_files": ["src/codeqa/chunking.py"], "gold_symbols": ["skip_reason"], "must_include": ["skip_reason"]},
+    {"id": "w03", "type": "where", "question": "Where are oversized definitions split into overlapping windows?", "gold_files": ["src/codeqa/chunking.py"], "gold_symbols": ["_split_long", "_windows"], "must_include": ["_windows"]},
+    {"id": "w04", "type": "where", "question": "Where is the BM25 scoring formula implemented?", "gold_files": ["src/codeqa/bm25.py"], "gold_symbols": ["BM25.search"], "must_include": ["BM25.search"]},
+    {"id": "w05", "type": "where", "question": "Where are identifiers broken into camelCase and snake_case parts?", "gold_files": ["src/codeqa/bm25.py"], "gold_symbols": ["split_identifier"], "must_include": ["split_identifier"]},
+    {"id": "w06", "type": "where", "question": "Where is the SQLite schema for the chunks table defined?", "gold_files": ["src/codeqa/store.py"], "gold_symbols": [], "must_include": ["store.py"]},
+    {"id": "w07", "type": "where", "question": "Where are embedding vectors written to Qdrant?", "gold_files": ["src/codeqa/vectors.py"], "gold_symbols": ["VectorIndex.upsert"], "must_include": ["upsert"]},
+    {"id": "w08", "type": "where", "question": "Where does the indexer decide that a full rebuild is needed instead of an incremental update?", "gold_files": ["src/codeqa/indexer.py"], "gold_symbols": ["CodeIndex._full_reason"], "must_include": ["_full_reason"]},
+    {"id": "w09", "type": "where", "question": "Where are the keyword and dense rankings fused with reciprocal rank fusion?", "gold_files": ["src/codeqa/retrieval.py"], "gold_symbols": ["Retriever.search"], "must_include": ["Retriever.search"]},
+    {"id": "w10", "type": "where", "question": "Where is the system prompt for the language model written?", "gold_files": ["src/codeqa/answer.py"], "gold_symbols": [], "must_include": ["answer.py"]},
+    {"id": "w11", "type": "where", "question": "Where are file extensions mapped to programming languages?", "gold_files": ["src/codeqa/languages.py"], "gold_symbols": ["language_for"], "must_include": ["languages.py"]},
+    {"id": "w12", "type": "where", "question": "Where is the most recent commit for each file read from git?", "gold_files": ["src/codeqa/gitmeta.py"], "gold_symbols": ["last_commits"], "must_include": ["last_commits"]},
+    {"id": "w13", "type": "where", "question": "Where is the default location of the index directory chosen?", "gold_files": ["src/codeqa/indexer.py"], "gold_symbols": ["default_index_dir"], "must_include": ["default_index_dir"]},
+
+    {"id": "h01", "type": "how", "question": "How does the assistant find the callers of a function?", "gold_files": ["src/codeqa/retrieval.py"], "gold_symbols": ["Retriever.callers_of"], "must_include": ["callers_of"]},
+    {"id": "h02", "type": "how", "question": "How are the references in an answer verified against the repository?", "gold_files": ["src/codeqa/answer.py"], "gold_symbols": ["check_citations"], "must_include": ["check_citations"]},
+    {"id": "h03", "type": "how", "question": "How does the offline hash embedder turn text into a vector?", "gold_files": ["src/codeqa/embeddings.py"], "gold_symbols": ["HashEmbedder._embed"], "must_include": ["HashEmbedder"]},
+    {"id": "h04", "type": "how", "question": "How does the assistant recognise that a question asks about git history?", "gold_files": ["src/codeqa/changes.py"], "gold_symbols": ["is_change_question"], "must_include": ["is_change_question"]},
+    {"id": "h05", "type": "how", "question": "How are the time window and commit count of a history question parsed?", "gold_files": ["src/codeqa/changes.py"], "gold_symbols": ["parse_scope"], "must_include": ["parse_scope"]},
+    {"id": "h06", "type": "how", "question": "How does an incremental update work out which files need to be read again?", "gold_files": ["src/codeqa/indexer.py"], "gold_symbols": ["CodeIndex.update"], "must_include": ["CodeIndex.update"]},
+    {"id": "h07", "type": "how", "question": "How are markdown documents divided into sections?", "gold_files": ["src/codeqa/chunking.py"], "gold_symbols": ["_markdown_pieces"], "must_include": ["_markdown_pieces"]},
+    {"id": "h08", "type": "how", "question": "How does the pipeline fall back when the language model cannot be reached?", "gold_files": ["src/codeqa/pipeline.py"], "gold_symbols": ["Assistant.ask"], "must_include": ["Assistant.ask"]},
+    {"id": "h09", "type": "how", "question": "How are diff hunks turned into line ranges?", "gold_files": ["src/codeqa/gitmeta.py"], "gold_symbols": ["hunks"], "must_include": ["hunks"]},
+    {"id": "h10", "type": "how", "question": "How are common word endings folded so that reported matches report?", "gold_files": ["src/codeqa/bm25.py"], "gold_symbols": ["stem"], "must_include": ["stem"]},
+
+    {"id": "u01", "type": "usage", "question": "What does `document_tokens` do and where is it called?", "gold_files": ["src/codeqa/bm25.py", "src/codeqa/indexer.py"], "gold_symbols": ["document_tokens"], "must_include": ["document_tokens", "indexer.py"]},
+    {"id": "u02", "type": "usage", "question": "What is RRF_K used for?", "gold_files": ["src/codeqa/retrieval.py"], "gold_symbols": [], "must_include": ["retrieval.py"]},
+    {"id": "u03", "type": "usage", "question": "Which code calls embedding_text?", "gold_files": ["src/codeqa/indexer.py"], "gold_symbols": ["embedding_text"], "must_include": ["embedding_text"]},
+
+    {"id": "c01", "type": "changes", "question": "What changed in the last commit?", "gold_files": ["src/codeqa/cli.py", "src/codeqa/evaluate.py", "README.md"], "gold_symbols": [], "must_include": ["cli.py", "evaluate.py"]},
+    {"id": "c02", "type": "changes", "question": "Who last modified chunking.py?", "gold_files": ["src/codeqa/chunking.py"], "gold_symbols": [], "must_include": ["Parse and chunk code"]},
+    {"id": "c03", "type": "changes", "question": "What changed in README.md in the last 2 commits?", "gold_files": ["README.md"], "gold_symbols": [], "must_include": ["README.md"]},
+    {"id": "c04", "type": "changes", "question": "What is the commit history of `chunk_file`?", "gold_files": ["src/codeqa/chunking.py"], "gold_symbols": [], "must_include": ["Parse and chunk code"]}
+  ]
+}
