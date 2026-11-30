@@ -2,7 +2,8 @@
 
 ``function`` strategy: one chunk per function, method and class header, found with
 tree-sitter. Lines no definition claims (imports, constants, script code) become
-``module`` chunks, so every non-blank line of a file lands in exactly one chunk.
+``module`` chunks, so every non-blank line of a parsed file is covered, once, except
+where the windows of an oversized definition overlap.
 
 ``fixed`` strategy: plain line windows. It is the baseline the function strategy is
 compared against, and the fallback for languages without a grammar.
