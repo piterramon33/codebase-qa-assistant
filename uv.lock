@@ -242,7 +242,7 @@ llm = [
 
 [package.metadata]
 requires-dist = [
-    { name = "anthropic", marker = "extra == 'llm'", specifier = ">=0.80" },
+    { name = "anthropic", marker = "extra == 'llm'", specifier = ">=2.14" },
     { name = "fastembed", specifier = ">=0.8" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },
