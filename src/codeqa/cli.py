@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from . import gitmeta
-from .answer import default_answerer
+from .answer import PROVIDERS, default_answerer
 from .chunking import STRATEGIES
 from .embeddings import load_embedder
 from .evaluate import format_report, load_questions, run_eval
@@ -64,13 +64,49 @@ def cmd_status(args: argparse.Namespace) -> int:
     return 0
 
 
+PROVIDER_HELP = (
+    "who writes the answer: auto (Claude if ANTHROPIC_API_KEY is set, else Gemini/LLM_*), "
+    "claude, or compatible (Gemini or LLM_*, whatever else is set); a named provider never falls back to another"
+)
+ENV_FILE_KEYS = ("ANTHROPIC_API_KEY", "GEMINI_API_KEY", "LLM_API_KEY", "LLM_BASE_URL", "LLM_MODEL")
+
+
+def load_env_file(path: str) -> None:
+    """Set the language-model settings found in a ``KEY=value`` file.
+
+    Only the names in ``ENV_FILE_KEYS`` are read, and variables already set win.
+    """
+    try:
+        lines = Path(path).read_text(encoding="utf-8-sig").splitlines()
+    except OSError as exc:
+        raise SystemExit(f"Cannot read {path}: {exc.strerror}") from exc
+    for line in lines:
+        name, separator, value = line.partition("=")
+        name = name.strip().removeprefix("export ").strip()
+        value = value.strip()
+        if len(value) > 1 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        if separator and value and name in ENV_FILE_KEYS:
+            os.environ.setdefault(name, value)
+
+
+def _answerer(args: argparse.Namespace):
+    if args.env_file:
+        load_env_file(args.env_file)
+    try:
+        return default_answerer(use_llm=not args.no_llm, provider=args.provider)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+
+
 def cmd_ask(args: argparse.Namespace) -> int:
+    answerer = _answerer(args)
     with _open(args) as index:
         if not args.no_update:
             report = index.update()
             if report.mode != "up-to-date":
                 print(report.summary(), file=sys.stderr)
-        assistant = Assistant(index, default_answerer(use_llm=not args.no_llm))
+        assistant = Assistant(index, answerer)
         answer = assistant.ask(" ".join(args.question), k=args.k)
     if args.json:
         payload = {
@@ -101,17 +137,26 @@ def cmd_ask(args: argparse.Namespace) -> int:
 
 def cmd_eval(args: argparse.Namespace) -> int:
     questions = load_questions(args.questions)
-    answerer = default_answerer(use_llm=not args.no_llm)
+    answerer = _answerer(args)
     results: dict[str, dict] = {}
     for strategy in STRATEGIES if args.compare else (args.strategy,):
         with _open(args, strategy) as index:
             report = index.update(full=True)
             print(f"[{strategy}] {report.summary()}", file=sys.stderr)
-            result = run_eval(Assistant(index, answerer), questions, k=args.k)
+
+            def progress(row: dict, strategy: str = strategy) -> None:
+                print(f"[{strategy}] {row['id']} answered by {row['answerer']}", file=sys.stderr, flush=True)
+
+            result = run_eval(Assistant(index, answerer), questions, k=args.k, pause=args.pause, on_row=progress)
             result["summary"]["index_seconds"] = round(report.seconds, 2)
             result["summary"]["chunks"] = report.total_chunks
             results[strategy] = result
     print(format_report(results))
+    if answerer.name != "extractive":
+        for strategy, result in results.items():
+            fallbacks = [row["id"] for row in result["rows"] if row["answerer"] != answerer.name]
+            if fallbacks:
+                print(f"\nWARNING ({strategy}): {answerer.name} did not answer: {', '.join(fallbacks)}")
     if args.out:
         Path(args.out).write_text(json.dumps(results, indent=2), encoding="utf-8")
         print(f"\nFull results: {args.out}")
@@ -142,7 +187,9 @@ def build_parser() -> argparse.ArgumentParser:
     ask = sub.add_parser("ask", parents=[common], help="ask a question")
     ask.add_argument("question", nargs="+")
     ask.add_argument("-k", type=int, default=8, help="chunks to retrieve")
-    ask.add_argument("--no-llm", action="store_true", help="list evidence instead of calling Claude")
+    ask.add_argument("--no-llm", action="store_true", help="list evidence instead of calling a language model")
+    ask.add_argument("--env-file", help="read the model settings (e.g. GEMINI_API_KEY) from this file")
+    ask.add_argument("--provider", choices=PROVIDERS, default="auto", help=PROVIDER_HELP)
     ask.add_argument("--no-update", action="store_true", help="do not refresh the index first")
     ask.add_argument("--show-evidence", action="store_true", help="list retrieved chunks and why")
     ask.add_argument("--json", action="store_true")
@@ -153,6 +200,9 @@ def build_parser() -> argparse.ArgumentParser:
     evaluate.add_argument("-k", type=int, default=5)
     evaluate.add_argument("--compare", action="store_true", help="run function and fixed-size chunking side by side")
     evaluate.add_argument("--no-llm", action="store_true")
+    evaluate.add_argument("--env-file", help="read the model settings (e.g. GEMINI_API_KEY) from this file")
+    evaluate.add_argument("--provider", choices=PROVIDERS, default="auto", help=PROVIDER_HELP)
+    evaluate.add_argument("--pause", type=float, default=0.0, metavar="S", help="wait between questions (rate limits)")
     evaluate.add_argument("--out", help="write per-question results as JSON")
     evaluate.set_defaults(run=cmd_eval)
     return parser

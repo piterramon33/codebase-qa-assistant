@@ -8,7 +8,7 @@ Measured on 2026-11-30.
 | Questions | 30 in `questions.json`: 13 where, 10 how, 3 usage, 4 what changed |
 | Machine | Intel i5-1135G7 (8 threads), 40 GB RAM, Windows 11, CPU only, Python 3.13 |
 | Embedding model | `BAAI/bge-small-en-v1.5` via fastembed, stored in Qdrant local mode |
-| Answerer | Extractive (no language model): no API key was available |
+| Answerer | Extractive (no language model) for the retrieval and latency tables; `gemini-3.5-flash-lite` for the answer-correctness section below |
 
 ## Retrieval: function chunks against fixed-size chunks
 
@@ -54,23 +54,91 @@ times in alternating order. No language-model call is involved.
 | Nothing changed | 0.29 s |
 | After a commit adding one function (1 file read, 1 chunk embedded) | 0.53 s |
 
-History questions run git and do not depend on the chunking strategy, so the difference
-between those two columns is noise. Full indexing with embeddings is sensitive to machine
+History questions spend their time in git, so the difference between those two columns is
+noise. One thing about them does depend on the strategy: following a single function's
+history needs chunks that carry its name, which fixed windows do not. Full indexing with embeddings is sensitive to machine
 load: earlier runs on this laptop ranged from 48 s to 223 s for function chunks. The
 latency rows that `codeqa eval` prints run one strategy after the other, so use
 `benchmark.py` to compare them. The second full-index run and the BM25-only index times
 come from `codeqa eval`.
 
+## Answer correctness with a language model
+
+Run on 2026-12-20, on the source as it was after the Gemini answerer was added (315
+function chunks, 122 fixed chunks). Both strategies answered the same 30 questions with
+`gemini-3.5-flash-lite`, one run each, and I read every answer against the code of the
+evaluation repository. The rubric was written down before any answer was read:
+
+- **correct**: answers what was asked and states nothing false about the code.
+- **partial**: right place or mechanism, but it misses a part of the question or has a
+  minor false statement.
+- **wrong**: wrong place or mechanism, a materially false claim, or "the evidence does not
+  show it" when the repository does.
+- **unanswered**: the model call failed and the extractive listing was shown instead.
+
+Every answer, its grade and the reason for each grade that is not "correct" are in
+[answers-gemini.json](answers-gemini.json).
+
+| Measure | Function | Fixed |
+|---|---|---|
+| Correct | 24 of 30 | 24 of 28 answered |
+| Partial | 5 | 3 |
+| Wrong | 1 | 1 |
+| Unanswered (could not reach the API) | 0 | 2 |
+| Answers with at least one checkable `path:lines` reference | 22 of 30 | 20 of 28 |
+| Those references that exist (file and lines) | 100% | 100% |
+| Those references inside the evidence given to the model | 96% | 98% |
+| Answers that cite a gold file | 70% | 70% |
+| Keyword check (proxy) | 87% | 80% |
+| Correct file at rank 1 / in top 5 | 83% / 100% | 90% / 97% |
+| A top-5 chunk holds the whole gold definition | 87% | 61% |
+| Mean context size (characters) | 10,671 | 14,092 |
+
+What this shows:
+
+- **Answer correctness does not clearly separate the strategies.** On the 28 questions
+  both answered, fixed windows had 24 correct and function chunks 22. The two unanswered
+  fixed questions were asked again on their own and both answers were correct, which makes
+  26 of 30 against 24 of 30. With one run each that is too small a gap to read, and the two get different questions wrong. Fixed windows
+  gave the model 32% more text per question, and for questions this direct that was enough:
+  the 87% against 61% whole-definition gap in retrieval did not turn into a gap in
+  correctness.
+- **Each strategy's wrong answer has a cause in retrieval or indexing.** Function chunks
+  missed "where are vectors written to Qdrant": the chunk holding `upsert` was not in the
+  top 5, and the model said so rather than guess. Fixed windows missed "what is the commit
+  history of `chunk_file`": windows carry no function names, so the assistant could not
+  narrow the history to that function. The second is a real advantage of function chunks.
+- **Partial grades are small slips or omissions.** One sounds plausible and is false:
+  "other files are preferred over the same file" for the caller ordering, where the sort
+  puts the same file first.
+- **The model often cites in a form the checker cannot read.** Besides the answers with no
+  reference at all (3 and 2), 5 and 6 answers cite evidence blocks by number, such as
+  `[7:323-371]`. The reference figures above cover only `path:lines` references. A stricter
+  instruction about the format is the obvious next change.
+- **Latency was not measured cleanly.** End-to-end p50 was 17.6 s for both strategies
+  (p95 53 s and 77 s). Retrieval p50 (1.4 s) and full index time (455 s and 402 s) are far
+  above the table earlier in this file because both strategies ran at once, next to a test
+  run, on a heavily loaded laptop. Use the `benchmark.py` figures for retrieval and index
+  time.
+
+Limits of this measurement:
+
+- **I judged the answers, and I wrote the code.** A second reader would likely disagree
+  on some "partial" grades. The grades are written out so they can be argued with.
+- **One run per strategy, 30 questions.** One question is 3 points. Gemini was not run
+  twice on the same question, so run-to-run variation is unknown.
+- **A small, fast model.** Claude's correctness has not been measured. An earlier attempt
+  picked up a Claude API key from the environment and `claude-opus-5-5` answered 7 of the
+  questions before the API became unreachable, so the live call works; those answers were
+  not graded.
+
 ## What these numbers do not show
 
-- **Answer correctness was not measured.** Without a language model there is no prose to
-  judge. `codeqa eval` reports a keyword check (function 90%, fixed 50%), but with the
-  extractive answerer it mostly says whether retrieval surfaced the expected names. The
-  Claude answerer has been tested only against a stand-in client, never with a live call.
-- **Reference accuracy with a language model was not measured.** All extractive references
-  exist and lie inside the evidence (100%), but that answerer copies them from the
-  retrieved chunks, so this holds by construction. The checker that would catch an
-  invented reference is covered by unit tests with scripted answers.
+- **The first two tables above use the extractive answerer.** Its keyword check (function
+  90%, fixed 50% in that run) mostly says whether retrieval surfaced the expected names,
+  and its references exist and lie inside the evidence by construction, because it copies
+  them from the retrieved chunks. The checker that would catch an invented reference is
+  covered by unit tests with scripted answers, and by the Gemini run above.
 - **The ranking was tuned on these questions.** The first hybrid run scored:
 
   | Measure (first run) | Function | Fixed |
@@ -98,6 +166,10 @@ come from `codeqa eval`.
 python eval/make_eval_repo.py ../codeqa-eval-repo
 codeqa eval --repo ../codeqa-eval-repo --questions eval/questions.json --compare --no-llm
 codeqa eval --repo ../codeqa-eval-repo --questions eval/questions.json --compare --no-llm --embedder none
+
+# answers written by a model (put GEMINI_API_KEY or LLM_API_KEY + LLM_BASE_URL + LLM_MODEL in a file)
+codeqa eval --repo ../codeqa-eval-repo --questions eval/questions.json --strategy function \
+  --provider compatible --env-file ../model.env --pause 2 --out answers-function.json
 
 # adds a commit to the repository it is given, so use a fresh copy
 python eval/make_eval_repo.py ../codeqa-bench-repo

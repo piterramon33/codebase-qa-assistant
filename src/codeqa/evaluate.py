@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import statistics
+import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -89,6 +91,9 @@ def _score(question: Question, answer: Answer, spans, k: int) -> dict:
     row["valid"] = sum(c.valid for c in answer.citations)
     row["grounded"] = sum(c.grounded for c in answer.citations)
     row["gold_cited"] = any(c.path in gold_files for c in answer.citations)
+    # Kept so that whoever judges correctness can read exactly what was answered.
+    row["answer"] = answer.text
+    row["unverified"] = [f"{c.ref} ({c.problem})" for c in answer.citations if not c.grounded]
     if question.must_include:
         lowered = answer.text.lower()
         row["keywords_ok"] = all(term.lower() in lowered for term in question.must_include)
@@ -106,7 +111,13 @@ def _percentile(values: list[float], fraction: float) -> float:
     return round(ordered[min(len(ordered) - 1, int(fraction * len(ordered)))], 1) if ordered else 0.0
 
 
-def run_eval(assistant: Assistant, questions: list[Question], k: int = 5) -> dict:
+def run_eval(
+    assistant: Assistant,
+    questions: list[Question],
+    k: int = 5,
+    pause: float = 0.0,
+    on_row: Callable[[dict], None] | None = None,
+) -> dict:
     repo = assistant.index.repo
     rows: list[dict] = []
     invalid: dict[str, str] = {}
@@ -115,8 +126,12 @@ def run_eval(assistant: Assistant, questions: list[Question], k: int = 5) -> dic
         if problem:
             invalid[question.id] = problem
             continue
+        if pause and rows:
+            time.sleep(pause)
         answer = assistant.ask(question.question, k=max(k, 8))
         rows.append(_score(question, answer, spans, k))
+        if on_row:
+            on_row(rows[-1])
 
     code_rows = [row for row in rows if row["routed"] == "code"]
     citations = sum(row["citations"] for row in rows)

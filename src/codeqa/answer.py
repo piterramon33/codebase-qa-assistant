@@ -6,10 +6,11 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
+from urllib.parse import urlparse
 
 from . import gitmeta
 from .changes import ChangeReport
@@ -17,6 +18,9 @@ from .models import Citation, Hit, clean_path
 from .store import Store
 
 DEFAULT_MODEL = "claude-opus-5-5"
+# Google serves Gemini through an endpoint that speaks the OpenAI protocol.
+GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+GEMINI_MODEL = "gemini-3.5-flash-lite"
 
 SYSTEM_PROMPT = """\
 You answer questions about a code repository for a developer who is working in it.
@@ -160,6 +164,84 @@ class ExtractiveAnswerer:
         return "\n".join(lines)
 
 
+def _request_content(question: str, evidence: Sequence[Evidence], kind: str) -> str:
+    subject = "commits and diff hunks" if kind == "changes" else "code"
+    return f"<evidence kind=\"{subject}\">\n{render_evidence(evidence)}\n</evidence>\n\nQuestion: {question}"
+
+
+@dataclass(frozen=True)
+class CompatibleSettings:
+    """An endpoint that speaks the OpenAI chat protocol: Gemini, OpenAI, OpenRouter, a local server."""
+
+    api_key: str = field(repr=False)  # never printed, not even in a traceback
+    base_url: str
+    model: str
+
+
+def compatible_settings(env: Mapping[str, str]) -> CompatibleSettings | None:
+    """Read ``LLM_API_KEY`` + ``LLM_BASE_URL`` + ``LLM_MODEL``, or just ``GEMINI_API_KEY``.
+
+    ``OPENAI_API_KEY`` is deliberately not picked up: code is only ever sent to an
+    endpoint the user named for this tool.
+    """
+    if key := env.get("LLM_API_KEY"):
+        base_url, model = env.get("LLM_BASE_URL"), env.get("LLM_MODEL")
+        if not base_url or not model:
+            raise ValueError("LLM_API_KEY also needs LLM_BASE_URL and LLM_MODEL")
+        return CompatibleSettings(key, base_url, model)
+    if key := env.get("GEMINI_API_KEY"):
+        return CompatibleSettings(key, GEMINI_BASE_URL, env.get("LLM_MODEL") or GEMINI_MODEL)
+    return None
+
+
+class OpenAICompatibleAnswerer:
+    def __init__(self, settings: CompatibleSettings) -> None:
+        try:
+            import openai
+        except ImportError as exc:
+            raise AnswerUnavailable("the 'llm' extra is not installed: pip install 'codeqa[llm]'") from exc
+        self._openai = openai
+        self._api_key = settings.api_key
+        # The SDK retries rate limits and server errors, waiting as long as the server asks.
+        self._client = openai.OpenAI(api_key=settings.api_key, base_url=settings.base_url, timeout=90, max_retries=5)
+        self.model = settings.model
+        gemini = urlparse(settings.base_url).hostname == urlparse(GEMINI_BASE_URL).hostname
+        self.name = f"{'gemini' if gemini else 'openai-compatible'}:{self.model}"
+
+    def answer(self, question: str, evidence: Sequence[Evidence], kind: str) -> str:
+        openai = self._openai
+        try:
+            response = self._client.chat.completions.create(
+                model=self.model,
+                max_tokens=8000,  # room for models that reason before they answer
+                messages=[
+                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "user", "content": _request_content(question, evidence, kind)},
+                ],
+            )
+        except openai.AuthenticationError as exc:
+            raise AnswerUnavailable("the endpoint rejected the API key") from exc
+        except openai.RateLimitError as exc:
+            raise AnswerUnavailable("API rate limit reached") from exc
+        except openai.APIStatusError as exc:
+            detail = str(exc.message).replace(self._api_key, "***")[:300]
+            raise AnswerUnavailable(f"API error {exc.status_code}: {detail}") from exc
+        except openai.APIConnectionError as exc:
+            raise AnswerUnavailable("could not reach the API") from exc
+        except openai.OpenAIError as exc:
+            raise AnswerUnavailable(str(exc).replace(self._api_key, "***")[:300]) from exc
+        choice = response.choices[0] if response.choices else None
+        finish = choice.finish_reason if choice else None
+        text = (choice.message.content or "").strip() if choice else ""
+        if finish == "content_filter":
+            raise AnswerUnavailable("the model declined to answer this question")
+        if not text:
+            raise AnswerUnavailable(f"the model returned no text (finish reason: {finish})")
+        if finish == "length":
+            text += "\n\n(The answer was cut off at the token limit.)"
+        return text
+
+
 class ClaudeAnswerer:
     def __init__(self, model: str | None = None, effort: str = "medium") -> None:
         try:
@@ -174,11 +256,7 @@ class ClaudeAnswerer:
 
     def answer(self, question: str, evidence: Sequence[Evidence], kind: str) -> str:
         anthropic = self._anthropic
-        subject = "commits and diff hunks" if kind == "changes" else "code"
-        content = (
-            f"<evidence kind=\"{subject}\">\n{render_evidence(evidence)}\n</evidence>\n\n"
-            f"Question: {question}"
-        )
+        content = _request_content(question, evidence, kind)
         try:
             # A request the model declines for safety reasons is re-run on a fallback model.
             response = self._client.beta.messages.create(
@@ -212,9 +290,31 @@ class ClaudeAnswerer:
         return text
 
 
-def default_answerer(use_llm: bool = True) -> Answerer:
+PROVIDERS = ("auto", "claude", "compatible")
+
+
+def default_answerer(use_llm: bool = True, provider: str = "auto") -> Answerer:
+    """Pick who writes the answer.
+
+    ``auto``: Claude when ``ANTHROPIC_API_KEY`` is set, else the endpoint named by ``LLM_*``
+    or ``GEMINI_API_KEY``, else whatever credentials the Claude SDK finds on its own.
+    ``claude`` and ``compatible`` force one of them and fail instead of switching silently,
+    which is what a measurement needs.
+    """
     if not use_llm:
         return ExtractiveAnswerer()
+    try:
+        if provider == "compatible" or (
+            provider == "auto" and not os.environ.get("ANTHROPIC_API_KEY") and compatible_settings(os.environ)
+        ):
+            settings = compatible_settings(os.environ)
+            if not settings:
+                raise ValueError("--provider compatible needs GEMINI_API_KEY, or LLM_API_KEY with LLM_BASE_URL and LLM_MODEL")
+            return OpenAICompatibleAnswerer(settings)
+        if provider == "claude":
+            return ClaudeAnswerer()
+    except AnswerUnavailable as exc:
+        raise ValueError(str(exc)) from exc  # asked for it by name: say so, do not switch silently
     try:
         return ClaudeAnswerer()
     except Exception:  # SDK missing or no credentials resolvable at construction time

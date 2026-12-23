@@ -1,19 +1,25 @@
 from __future__ import annotations
 
+import os
 from types import SimpleNamespace
 
 import pytest
 
 from codeqa import gitmeta
 from codeqa.answer import (
+    GEMINI_BASE_URL,
+    GEMINI_MODEL,
     AnswerUnavailable,
     ClaudeAnswerer,
     ExtractiveAnswerer,
+    OpenAICompatibleAnswerer,
     check_citations,
+    compatible_settings,
     default_answerer,
     evidence_from_hits,
 )
 from codeqa.changes import collect_changes, is_change_question, parse_scope
+from codeqa.cli import load_env_file
 from codeqa.evaluate import Question, gold_spans, run_eval
 from codeqa.pipeline import Assistant
 from codeqa.retrieval import Retriever
@@ -97,6 +103,8 @@ def no_credentials(monkeypatch, tmp_path):
     for name in ("HOME", "USERPROFILE", "APPDATA", "XDG_CONFIG_HOME"):
         monkeypatch.setenv(name, str(tmp_path / "empty-home"))
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:9")
+    for name in ("GEMINI_API_KEY", "LLM_API_KEY", "LLM_BASE_URL", "LLM_MODEL"):
+        monkeypatch.delenv(name, raising=False)
 
 
 def test_default_answerer_without_credentials_falls_back_instead_of_crashing(index, no_credentials):
@@ -141,6 +149,83 @@ def test_claude_request_carries_numbered_evidence_and_the_reply_is_checked(index
 def test_unusable_model_replies_fall_back(index, no_credentials, stop_reason, text):
     answer = Assistant(index, claude_with(FakeMessages(stop_reason, text))).ask("where is add_item?")
     assert answer.answerer == "extractive"
+
+
+class FakeCompletions:
+    def __init__(self, finish_reason="stop", text="Defined at `app/store.py:14-18`."):
+        choice = SimpleNamespace(finish_reason=finish_reason, message=SimpleNamespace(content=text))
+        self.reply = SimpleNamespace(choices=[choice])
+        self.request = {}
+
+    def create(self, **request):
+        self.request = request
+        return self.reply
+
+
+def gemini_with(completions):
+    pytest.importorskip("openai")
+    answerer = OpenAICompatibleAnswerer(compatible_settings({"GEMINI_API_KEY": "test-key"}))
+    answerer._client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+    return answerer
+
+
+def test_model_settings_come_only_from_variables_meant_for_this_tool():
+    assert compatible_settings({"OPENAI_API_KEY": "someone-elses"}) is None
+    gemini = compatible_settings({"GEMINI_API_KEY": "k"})
+    assert (gemini.base_url, gemini.model) == (GEMINI_BASE_URL, GEMINI_MODEL)
+    named = compatible_settings({"LLM_API_KEY": "k", "LLM_BASE_URL": "http://127.0.0.1:9/v1", "LLM_MODEL": "local"})
+    assert (named.base_url, named.model) == ("http://127.0.0.1:9/v1", "local")
+    assert "secret" not in repr(compatible_settings({"GEMINI_API_KEY": "secret"}))
+    with pytest.raises(ValueError, match="LLM_BASE_URL"):
+        compatible_settings({"LLM_API_KEY": "k"})
+
+
+def test_a_named_provider_is_never_replaced_by_another(monkeypatch):
+    pytest.importorskip("openai")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "claude-key")
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini-key")
+    assert default_answerer().name.startswith("claude:")  # auto: Claude wins when its key is set
+    assert default_answerer(provider="compatible").name == f"gemini:{GEMINI_MODEL}"
+    monkeypatch.delenv("GEMINI_API_KEY")
+    with pytest.raises(ValueError, match="GEMINI_API_KEY"):
+        default_answerer(provider="compatible")  # no quiet switch to Claude
+
+
+def test_gemini_request_carries_the_evidence_and_the_reply_is_checked(index):
+    completions = FakeCompletions()
+    answer = Assistant(index, gemini_with(completions)).ask("where is add_item?")
+    assert answer.answerer == f"gemini:{GEMINI_MODEL}"
+    assert [(c.ref, c.grounded) for c in answer.citations] == [("app/store.py:14-18", True)]
+    system, user = completions.request["messages"]
+    assert system["role"] == "system" and "path:start-end" in system["content"]
+    assert "app/store.py:14-18 - method Inventory.add_item" in user["content"]
+
+
+@pytest.mark.parametrize(("finish_reason", "text"), [("content_filter", "no"), ("length", None)])
+def test_unusable_replies_from_a_compatible_endpoint_fall_back(index, finish_reason, text):
+    answer = Assistant(index, gemini_with(FakeCompletions(finish_reason, text))).ask("where is add_item?")
+    assert answer.answerer == "extractive"
+
+
+def test_an_unreachable_endpoint_falls_back(index):
+    pytest.importorskip("openai")
+    settings = compatible_settings({"LLM_API_KEY": "k", "LLM_BASE_URL": "http://127.0.0.1:9/v1", "LLM_MODEL": "m"})
+    answerer = OpenAICompatibleAnswerer(settings)
+    answerer._client = answerer._client.with_options(max_retries=0, timeout=5)
+    answer = Assistant(index, answerer).ask("where is add_item?")
+    assert answer.answerer == "extractive" and "could not reach the API" in answer.text
+
+
+def test_env_file_sets_only_model_settings_and_never_overrides(tmp_path, monkeypatch):
+    for name in ("GEMINI_API_KEY", "LLM_API_KEY", "LLM_MODEL", "UNRELATED_SECRET"):
+        monkeypatch.setenv(name, "")  # registers the variable, so the test restores it
+        monkeypatch.delenv(name)
+    monkeypatch.setenv("LLM_MODEL", "already-set")
+    env_file = tmp_path / ".env"
+    env_file.write_text('# keys\nGEMINI_API_KEY="abc"\nLLM_MODEL=other\nUNRELATED_SECRET=x\nLLM_API_KEY=\n', encoding="utf-8")
+    load_env_file(str(env_file))
+    assert os.environ["GEMINI_API_KEY"] == "abc" and os.environ["LLM_MODEL"] == "already-set"
+    assert "UNRELATED_SECRET" not in os.environ and "LLM_API_KEY" not in os.environ
 
 
 @pytest.mark.parametrize(

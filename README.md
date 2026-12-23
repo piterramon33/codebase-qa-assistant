@@ -7,9 +7,10 @@ where a feature is implemented, how a function is used, and what changed recentl
 $ codeqa ask "where are the keyword and dense rankings fused?" --repo path/to/repo
 ```
 
-Everything runs locally except the optional call to Claude that writes the answer.
-Without a Claude API key the assistant still works: it returns the ranked code with
-references instead of prose.
+Everything runs locally except the optional call to a language model that writes the
+answer: Claude, Gemini, or any endpoint that speaks the OpenAI chat protocol. Without an
+API key the assistant still works: it returns the ranked code with references instead of
+prose.
 
 ## Quick start
 
@@ -26,9 +27,18 @@ uv run codeqa status --repo path/to/repo
 With pip: `pip install -e ".[dev,llm]"`, then call `codeqa` directly.
 
 `codeqa ask` refreshes the index before answering, so there is no separate update step.
-Set `ANTHROPIC_API_KEY` to get written answers from Claude; add `--no-llm` to skip it.
-With a key set, the retrieved code is sent to the Claude API. Files git ignores are never
-indexed, but untracked files that are not ignored are, so keep secrets in ignored files.
+For written answers set one of these, or put it in a file and pass `--env-file`:
+
+| Model | Variables |
+|---|---|
+| Claude | `ANTHROPIC_API_KEY` (wins if several are set) |
+| Gemini | `GEMINI_API_KEY`, optionally `LLM_MODEL` (default `gemini-3.5-flash-lite`) |
+| Other OpenAI-compatible endpoint | `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL` |
+
+With a key set, the retrieved code is sent to that provider; add `--no-llm` to keep
+everything local. `OPENAI_API_KEY` is not read, so a key meant for another tool never
+receives your code. Files git ignores are never indexed, but untracked files that are not
+ignored are, so keep secrets in ignored files.
 
 The first run downloads the embedding model (`BAAI/bge-small-en-v1.5`, about 67 MB) from
 Hugging Face. If that download stalls, set `HF_HUB_DISABLE_XET=1` and retry, or use
@@ -117,7 +127,7 @@ silently. A question whose gold symbol no longer exists is reported and not scor
 |---|---|
 | Correct file found | A gold file is among the top k retrieved chunks (rank 1, top k, MRR) |
 | Reference accuracy | Share of cited `path:lines` that exist, and that lie inside the given evidence |
-| Answer correctness | Keyword proxy only (`must_include`); judging prose needs a model or a person |
+| Answer correctness | Keyword proxy (`must_include`) in every run; for a real judgement, `eval --provider compatible` collects a model's answers and a person reads them (see `eval/RESULTS.md`) |
 | Index time | Wall time of a full index, embeddings included |
 | Latency | p50 and p95 of retrieval and of the whole question |
 
@@ -132,7 +142,9 @@ both strategies in one warm process and times an incremental re-index.
 | `--strategy` | `function` (default) or `fixed` |
 | `--index-dir` / `CODEQA_HOME` | Where indexes live. Default `~/.codeqa`, outside the repository |
 | `CODEQA_MODEL` | Claude model for answers. Default `claude-opus-5-5` |
-| `ANTHROPIC_API_KEY` | Enables written answers |
+| `ANTHROPIC_API_KEY` | Written answers from Claude |
+| `GEMINI_API_KEY`, or `LLM_API_KEY` + `LLM_BASE_URL` | Written answers from Gemini or a compatible endpoint; `LLM_MODEL` names the model |
+| `--env-file` | Read the variables above from a file; ones already set win |
 
 Changing the embedder, the strategy or the chunker version rebuilds the index from scratch.
 

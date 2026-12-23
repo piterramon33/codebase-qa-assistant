@@ -25,8 +25,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Claude-backed answer synthesis. Without it (or without ANTHROPIC_API_KEY) answers are extractive.
-llm = ["anthropic>=2.14"]
+# Written answers: the Claude SDK, and the OpenAI SDK for Gemini and other compatible endpoints.
+# Without these, or without a key, answers are extractive.
+llm = ["anthropic>=2.14", "openai>=1.40"]
 dev = ["pytest>=8.0"]
 
 [project.scripts]
