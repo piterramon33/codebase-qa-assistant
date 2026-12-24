@@ -37,6 +37,10 @@ attach a reference written as `path:start-end`, using the line numbers shown. Po
 the narrowest range that supports the statement rather than a whole block. For history \
 answers, reference the commit as `path:start-end@sha` with the short sha shown.
 
+The numbers in square brackets that label the blocks only tell the blocks apart. Never \
+cite a block by its number (not `[3]`, not `[3:10-20]`) and never give a bare file name \
+where a reference belongs: write the full `path:start-end` every time.
+
 Some blocks are neighbours rather than direct matches. "imports of" blocks show what a \
 file depends on. "calls X (name match)" blocks were found by matching the name alone, so \
 they may call a different function with the same name; check the code in the block \

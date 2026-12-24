@@ -64,10 +64,9 @@ come from `codeqa eval`.
 
 ## Answer correctness with a language model
 
-Run on 2026-12-20, on the source as it was after the Gemini answerer was added (315
-function chunks, 122 fixed chunks). Both strategies answered the same 30 questions with
-`gemini-3.5-flash-lite`, one run each, and I read every answer against the code of the
-evaluation repository. The rubric was written down before any answer was read:
+Two runs, both with `gemini-3.5-flash-lite`, both answering the same 30 questions with
+both strategies, and I read every answer against the code of the evaluation repository.
+The rubric was written down before any answer was read:
 
 - **correct**: answers what was asked and states nothing false about the code.
 - **partial**: right place or mechanism, but it misses a part of the question or has a
@@ -76,61 +75,88 @@ evaluation repository. The rubric was written down before any answer was read:
   show it" when the repository does.
 - **unanswered**: the model call failed and the extractive listing was shown instead.
 
-Every answer, its grade and the reason for each grade that is not "correct" are in
-[answers-gemini.json](answers-gemini.json).
+The first run was on 2026-12-20, with the original instruction to cite as `path:start-end`.
+It showed that the model often cited evidence blocks by number instead. The second run was
+on 2026-12-24, after one paragraph was added to the prompt telling the model never to cite a
+block by its number and to write the full `path:start-end` every time. Every answer, its
+grade and the reason for each grade that is not "correct" are in
+[answers-gemini.json](answers-gemini.json), for both runs.
 
-| Measure | Function | Fixed |
-|---|---|---|
-| Correct | 24 of 30 | 24 of 28 answered |
-| Partial | 5 | 3 |
-| Wrong | 1 | 1 |
-| Unanswered (could not reach the API) | 0 | 2 |
-| Answers with at least one checkable `path:lines` reference | 22 of 30 | 20 of 28 |
-| Those references that exist (file and lines) | 100% | 100% |
-| Those references inside the evidence given to the model | 96% | 98% |
-| Answers that cite a gold file | 70% | 70% |
-| Keyword check (proxy) | 87% | 80% |
-| Correct file at rank 1 / in top 5 | 83% / 100% | 90% / 97% |
-| A top-5 chunk holds the whole gold definition | 87% | 61% |
-| Mean context size (characters) | 10,671 | 14,092 |
+| Measure | Function, run 1 | Fixed, run 1 | Function, run 2 | Fixed, run 2 |
+|---|---|---|---|---|
+| Correct | 24 of 30 | 24 of 28 answered | 25 of 30 | 26 of 30 |
+| Partial | 5 | 3 | 4 | 3 |
+| Wrong | 1 | 1 | 1 | 1 |
+| Unanswered (could not reach the API) | 0 | 2 | 0 | 0 |
+| Answers with a `path:lines` reference | 22 | 20 of 28 | 27 | 27 |
+| Answers that cite only by block number | 4 | 4 | 2 | 1 |
+| Answers with no reference at all | 4 | 4 | 1 | 2 |
+| `path:lines` references that exist | 100% | 100% | 88% | 100% |
+| Those inside the evidence given to the model | 96% | 98% | 88% | 100% |
+| Answers that cite a gold file | 70% | 70% | 87% | 90% |
+| Keyword check (proxy) | 87% | 80% | 77% | 70% |
+| Correct file at rank 1 / in top 5 | 83% / 100% | 90% / 97% | 83% / 100% | 87% / 97% |
+| A top-5 chunk holds the whole gold definition | 87% | 61% | 87% | 61% |
+| Mean context size (characters) | 10,671 | 14,092 | 10,875 | 14,176 |
+
+In run 1 the two unanswered fixed questions were asked again on their own and both answers
+were correct, which makes 26 of 30 there too.
 
 What this shows:
 
-- **Answer correctness does not clearly separate the strategies.** On the 28 questions
-  both answered, fixed windows had 24 correct and function chunks 22. The two unanswered
-  fixed questions were asked again on their own and both answers were correct, which makes
-  26 of 30 against 24 of 30. With one run each that is too small a gap to read, and the two get different questions wrong. Fixed windows
-  gave the model 32% more text per question, and for questions this direct that was enough:
-  the 87% against 61% whole-definition gap in retrieval did not turn into a gap in
-  correctness.
-- **Each strategy's wrong answer has a cause in retrieval or indexing.** Function chunks
-  missed "where are vectors written to Qdrant": the chunk holding `upsert` was not in the
-  top 5, and the model said so rather than guess. Fixed windows missed "what is the commit
-  history of `chunk_file`": windows carry no function names, so the assistant could not
-  narrow the history to that function. The second is a real advantage of function chunks.
-- **Partial grades are small slips or omissions.** One sounds plausible and is false:
-  "other files are preferred over the same file" for the caller ordering, where the sort
-  puts the same file first.
-- **The model often cites in a form the checker cannot read.** Besides the answers with no
-  reference at all (3 and 2), 5 and 6 answers cite evidence blocks by number, such as
-  `[7:323-371]`. The reference figures above cover only `path:lines` references. A stricter
-  instruction about the format is the obvious next change.
-- **Latency was not measured cleanly.** End-to-end p50 was 17.6 s for both strategies
-  (p95 53 s and 77 s). Retrieval p50 (1.4 s) and full index time (455 s and 402 s) are far
-  above the table earlier in this file because both strategies ran at once, next to a test
-  run, on a heavily loaded laptop. Use the `benchmark.py` figures for retrieval and index
-  time.
+- **The citation instruction worked on format.** Answers with a checkable `path:lines`
+  reference went from 22 to 27 (function) and from 20 of 28 to 27 of 30 (fixed). Citing only
+  by block number fell from 4 to 2 and from 4 to 1, but did not disappear: the model still
+  wrote `[1:77-79]` in `u01` and `[3:56-70]` in `h03`, and `[1, 3]` in `h08`, after being
+  told not to.
+- **It exposed a worse mistake in one answer.** In `h02` (function chunks) the model wrote
+  every reference as `src:codeqa/answer.py:56-60`, with a colon where the slash goes. The
+  checker could not resolve any of the 8, which is the whole drop from 100% to 88% in
+  references that exist. The description in that answer was accurate. This is what the
+  checker is for, but it also means that more references brings more chances to get one
+  wrong.
+- **Correctness did not change beyond what one run can show.** 24 became 25 for function
+  chunks and fixed windows stayed at 26 (counting the retry in run 1). The same two
+  questions are wrong in both runs (see below); the partial grades moved between questions.
+  The keyword proxy fell ten points for both strategies while the hand grades did not,
+  which says more about the proxy than about the answers.
+- **Neither strategy is clearly ahead on correctness:** 25 against 26 of 30 in run 2, and 24
+  against 26 in run 1, with the two getting different questions wrong. Fixed windows gave
+  the model 30% more text per question, and for questions this direct that was enough: the
+  87% against 61% whole-definition gap in retrieval did not turn into a gap in correctness.
+- **Each strategy's wrong answer has a cause in retrieval or indexing, in both runs.**
+  Function chunks missed "where are vectors written to Qdrant" (`w07`): the chunk holding
+  `upsert` was not in the top 5, and the model said so rather than guess. Fixed windows
+  missed "what is the commit history of `chunk_file`" (`c04`): windows carry no function
+  names, so the assistant could not narrow the history to that function. The second is a
+  real advantage of function chunks.
+- **Partial grades are small slips or omissions, and several repeat.** In both runs, for
+  both strategies, no author is named for "who last modified `chunking.py`" (the answer
+  gives the commit). For function chunks, the language-model fallback is described without
+  pointing at `pipeline.py`. For fixed windows, the prompt is placed on lines 25-40 when it
+  runs further, and the commit count of a history question is not explained. One answer in
+  run 2 calls the class `BM2ers` in `w04`, the only mangled identifier in either run.
+- **Latency was not measured cleanly in either run.** In run 1 both strategies ran at the
+  same time, next to a test run, on a heavily loaded laptop. In run 2 the function run
+  shared the machine with the test run and the fixed run did not. Use the `benchmark.py`
+  figures for retrieval and index time.
 
 Limits of this measurement:
 
 - **I judged the answers, and I wrote the code.** A second reader would likely disagree
   on some "partial" grades. The grades are written out so they can be argued with.
-- **One run per strategy, 30 questions.** One question is 3 points. Gemini was not run
-  twice on the same question, so run-to-run variation is unknown.
-- **A small, fast model.** Claude's correctness has not been measured. An earlier attempt
-  picked up a Claude API key from the environment and `claude-opus-5-5` answered 7 of the
-  questions before the API became unreachable, so the live call works; those answers were
-  not graded.
+- **The two runs are not the same repository.** The evaluation repository is built from the
+  project's own source. Between the runs the source gained the paragraph added to the
+  prompt, so `answer.py` is five lines longer in run 2 (317 function chunks instead of 315,
+  123 fixed chunks instead of 122), and the line numbers in that file moved. The questions
+  and the gold files are the same.
+- **One run per strategy and prompt, 30 questions.** One question is 3 points. Gemini was
+  not run twice on the same question with the same prompt, so run-to-run variation is
+  unknown, and the change from 24 to 25 correct is inside it.
+- **A small, fast model.** Claude's correctness has not been measured. An attempt before
+  run 1 picked up a Claude API key from the environment and `claude-opus-5-5` answered 7 of
+  the questions before the API became unreachable, so the live call works; those answers
+  were not graded, and both runs here force Gemini with `--provider compatible`.
 
 ## What these numbers do not show
 
