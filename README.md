@@ -127,7 +127,7 @@ silently. A question whose gold symbol no longer exists is reported and not scor
 |---|---|
 | Correct file found | A gold file is among the top k retrieved chunks (rank 1, top k, MRR) |
 | Reference accuracy | Share of cited `path:lines` that exist, and that lie inside the given evidence |
-| Answer correctness | Keyword proxy (`must_include`) in every run; for a real judgement, `eval --provider compatible` collects a model's answers and a person reads them (see `eval/RESULTS.md`) |
+| Answer correctness | Keyword proxy (`must_include`) in every run; for a real judgement, `eval --provider compatible` (Gemini or another endpoint) or `eval --provider claude` collects a model's answers and a person reads them (see `eval/RESULTS.md`) |
 | Index time | Wall time of a full index, embeddings included |
 | Latency | p50 and p95 of retrieval and of the whole question |
 

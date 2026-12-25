@@ -8,7 +8,7 @@ Measured on 2026-11-30.
 | Questions | 30 in `questions.json`: 13 where, 10 how, 3 usage, 4 what changed |
 | Machine | Intel i5-1135G7 (8 threads), 40 GB RAM, Windows 11, CPU only, Python 3.13 |
 | Embedding model | `BAAI/bge-small-en-v1.5` via fastembed, stored in Qdrant local mode |
-| Answerer | Extractive (no language model) for the retrieval and latency tables; `gemini-3.5-flash-lite` for the answer-correctness section below |
+| Answerer | Extractive (no language model) for the retrieval and latency tables; `gemini-3.5-flash-lite` and `claude-opus-5-5` for the answer-correctness sections below |
 
 ## Retrieval: function chunks against fixed-size chunks
 
@@ -153,10 +153,72 @@ Limits of this measurement:
 - **One run per strategy and prompt, 30 questions.** One question is 3 points. Gemini was
   not run twice on the same question with the same prompt, so run-to-run variation is
   unknown, and the change from 24 to 25 correct is inside it.
-- **A small, fast model.** Claude's correctness has not been measured. An attempt before
-  run 1 picked up a Claude API key from the environment and `claude-opus-5-5` answered 7 of
-  the questions before the API became unreachable, so the live call works; those answers
-  were not graded, and both runs here force Gemini with `--provider compatible`.
+- **A small, fast model.** Claude is measured in the next section. An attempt before run 1
+  picked up a Claude API key from the environment and `claude-opus-5-5` answered 7 of the
+  questions before the API became unreachable; those answers were not graded, and both
+  Gemini runs force Gemini with `--provider compatible`.
+
+## Answer correctness with Claude
+
+Run on 2026-12-25 with `claude-opus-5-5`, the default `CODEQA_MODEL`. It used the prompt of
+Gemini run 2 and the same repository snapshot, the same 30 questions, the same rubric and the
+same judge. Function and fixed ran one after the other with `--provider claude`. It used the
+author's own Anthropic API key, and the retrieved code, which is this project's public source,
+was sent to Anthropic's API. Every answer and its grade are in
+[answers-claude.json](answers-claude.json).
+
+| Measure | Function | Fixed |
+|---|---|---|
+| Correct | 27 of 30 | 26 of 30 |
+| Partial | 2 | 3 |
+| Wrong | 1 | 1 |
+| Unanswered (could not reach the API) | 0 | 0 |
+| Answers with a `path:lines` reference | 30 | 30 |
+| `path:lines` references that exist | 100% (301 of 301) | 100% (271 of 271) |
+| Those inside the evidence given to the model | 99.7% (300 of 301) | 100% (271 of 271) |
+| Answers that cite a gold file | 100% | 97% |
+| Keyword check (proxy) | 93% | 90% |
+| Correct file at rank 1 / in top 5 | 83% / 100% | 87% / 97% |
+| A top-5 chunk holds the whole gold definition | 87% | 61% |
+| Mean context size (characters) | 10,875 | 14,176 |
+| End-to-end latency p50 / p95 (s) | 8.6 / 13.5 | 8.6 / 11.6 |
+| Retrieval latency p50 (ms) | 66 | 38 |
+| Full index time (s) | 113 | 77 |
+
+What this shows:
+
+- **Claude's answers are longer and always checkable.** All 60 answers carry `path:lines`
+  references (Gemini run 2: 54 of 60), 572 in total, and every one exists. One cites lines
+  of `embeddings.py` that exist but were not among the retrieved blocks (`h03`, function).
+  None cites by block number, and none writes a malformed path.
+- **Correctness is close to Gemini's.** 27 against 25 of 30 for function chunks, and 26
+  against 26 for fixed windows. Two questions of difference with one run each is inside the
+  noise. What matters more is that the models miss the same questions: `w07` (function
+  chunks) and `c04` (fixed windows) are wrong for both, and both fail to name an author in
+  `c02`. Those misses come from what was retrieved, not from the model.
+- **Claude says what the evidence lacks instead of guessing.** In `w07`, `h08` (function),
+  `h05` (fixed) and `c04` (fixed) it states that the code it would need is not in the
+  evidence, and it says where to look next. That is the right behaviour, and the rubric
+  grades it as partial or wrong because the repository does contain the answer.
+- **Neither strategy is clearly ahead on correctness** with Claude either. Function chunks
+  answer the `chunk_file` history question that fixed windows cannot, because windows carry
+  no symbol names. Fixed windows answer `w07`, where the function chunk holding `upsert`
+  was not retrieved, and `h08`. Across the Gemini runs and this one, the two strategies end
+  within two questions of each other every time, and each loses on different questions.
+- **Latency is measured more cleanly than in the Gemini runs, but not cleanly.** The two
+  strategies ran one after the other and none of my other jobs ran next to them, but the
+  laptop is shared with other sessions. The 8.6 s median is mostly the model call. A
+  Claude answer in the single test call took 8.5 s.
+
+Limits of this measurement:
+
+- **The same judge as before, grading its own model family.** I wrote the code and read the
+  answers; a second reader may disagree on some "partial" grades.
+- **One run per strategy, 30 questions.** One question is 3.3 points. There was no repeat
+  run, and only the prompt of Gemini run 2 was used with Claude.
+- **One model.** Only `claude-opus-5-5` was run, not a smaller Claude model, so the
+  comparison with `gemini-3.5-flash-lite` is between a large and a small model as much as
+  between two providers.
 
 ## What these numbers do not show
 
@@ -164,7 +226,7 @@ Limits of this measurement:
   90%, fixed 50% in that run) mostly says whether retrieval surfaced the expected names,
   and its references exist and lie inside the evidence by construction, because it copies
   them from the retrieved chunks. The checker that would catch an invented reference is
-  covered by unit tests with scripted answers, and by the Gemini run above.
+  covered by unit tests with scripted answers, and by the Gemini and Claude runs above.
 - **The ranking was tuned on these questions.** The first hybrid run scored:
 
   | Measure (first run) | Function | Fixed |
@@ -196,6 +258,10 @@ codeqa eval --repo ../codeqa-eval-repo --questions eval/questions.json --compare
 # answers written by a model (put GEMINI_API_KEY or LLM_API_KEY + LLM_BASE_URL + LLM_MODEL in a file)
 codeqa eval --repo ../codeqa-eval-repo --questions eval/questions.json --strategy function \
   --provider compatible --env-file ../model.env --pause 2 --out answers-function.json
+
+# the same with Claude (ANTHROPIC_API_KEY must be set; the retrieved code is sent to Anthropic)
+codeqa eval --repo ../codeqa-eval-repo --questions eval/questions.json --strategy function \
+  --provider claude --pause 1 --out answers-claude-function.json
 
 # adds a commit to the repository it is given, so use a fresh copy
 python eval/make_eval_repo.py ../codeqa-bench-repo
