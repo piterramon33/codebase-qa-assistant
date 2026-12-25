@@ -160,62 +160,80 @@ Limits of this measurement:
 
 ## Answer correctness with Claude
 
-Run on 2026-12-25 with `claude-opus-5-5`, the default `CODEQA_MODEL`. It used the prompt of
-Gemini run 2 and the same repository snapshot, the same 30 questions, the same rubric and the
-same judge. Function and fixed ran one after the other with `--provider claude`. It used the
-author's own Anthropic API key, and the retrieved code, which is this project's public source,
-was sent to Anthropic's API. Every answer and its grade are in
-[answers-claude.json](answers-claude.json).
+Two runs on 2026-12-25 with `claude-opus-5-5`, the default `CODEQA_MODEL`. Both used the
+prompt of Gemini run 2 and the same repository snapshot, the same 30 questions, the same
+rubric and the same judge. Function and fixed ran one after the other with
+`--provider claude`, and the second run repeated the first without changing anything. They
+used the author's own Anthropic API key, and the retrieved code, which is this project's
+public source, was sent to Anthropic's API. Every answer and its grade, for both runs, are
+in [answers-claude.json](answers-claude.json).
 
-| Measure | Function | Fixed |
-|---|---|---|
-| Correct | 27 of 30 | 26 of 30 |
-| Partial | 2 | 3 |
-| Wrong | 1 | 1 |
-| Unanswered (could not reach the API) | 0 | 0 |
-| Answers with a `path:lines` reference | 30 | 30 |
-| `path:lines` references that exist | 100% (301 of 301) | 100% (271 of 271) |
-| Those inside the evidence given to the model | 99.7% (300 of 301) | 100% (271 of 271) |
-| Answers that cite a gold file | 100% | 97% |
-| Keyword check (proxy) | 93% | 90% |
-| Correct file at rank 1 / in top 5 | 83% / 100% | 87% / 97% |
-| A top-5 chunk holds the whole gold definition | 87% | 61% |
-| Mean context size (characters) | 10,875 | 14,176 |
-| End-to-end latency p50 / p95 (s) | 8.6 / 13.5 | 8.6 / 11.6 |
-| Retrieval latency p50 (ms) | 66 | 38 |
-| Full index time (s) | 113 | 77 |
+| Measure | Function, run 1 | Function, run 2 | Fixed, run 1 | Fixed, run 2 |
+|---|---|---|---|---|
+| Correct | 27 of 30 | 27 of 30 | 26 of 30 | 26 of 30 |
+| Partial | 2 | 2 | 3 | 3 |
+| Wrong | 1 | 1 | 1 | 1 |
+| Unanswered (could not reach the API) | 0 | 0 | 0 | 0 |
+| Answers with a `path:lines` reference | 30 | 30 | 30 | 30 |
+| `path:lines` references that exist | 100% (301 of 301) | 100% (286 of 286) | 100% (271 of 271) | 100% (294 of 294) |
+| Those inside the evidence given to the model | 99.7% (300 of 301) | 99.7% (285 of 286) | 100% (271 of 271) | 100% (294 of 294) |
+| Answers that cite a gold file | 100% | 100% | 97% | 97% |
+| Keyword check (proxy) | 93% | 87% | 90% | 90% |
+| Correct file at rank 1 / in top 5 | 83% / 100% | 83% / 100% | 87% / 97% | 87% / 97% |
+| A top-5 chunk holds the whole gold definition | 87% | 87% | 61% | 61% |
+| Mean context size (characters) | 10,875 | 10,875 | 14,176 | 14,176 |
+| End-to-end latency p50 / p95 (s) | 8.6 / 13.5 | 7.9 / 17.1 | 8.6 / 11.6 | 9.4 / 15.6 |
+| Retrieval latency p50 (ms) | 66 | 277 | 38 | 75 |
+| Full index time (s) | 113 | 227 | 77 | 142 |
 
 What this shows:
 
-- **Claude's answers are longer and always checkable.** All 60 answers carry `path:lines`
-  references (Gemini run 2: 54 of 60), 572 in total, and every one exists. One cites lines
-  of `embeddings.py` that exist but were not among the retrieved blocks (`h03`, function).
-  None cites by block number, and none writes a malformed path.
+- **The second run graded the same as the first, question by question.** The counts match
+  in both strategies, and so do the questions in each category: function misses `w07`
+  (wrong), `h08` and `c02` (partial) both times; fixed misses `c04` (wrong), `w10`, `h05`
+  and `c02` (partial) both times. The wording did not repeat: no pair of answers to the
+  same question is more than 70% similar (difflib ratio, 0.19 to 0.69 for function, 0.22
+  to 0.57 for fixed). So the content was stable while the text was not.
+- **The misses are not chance.** Each one has a cause that does not change between runs.
+  For `w07` with function chunks, the chunk holding `upsert` is not retrieved. For `c04`
+  with fixed windows, the windows carry no symbol names. `c02` fails in both strategies
+  because the history evidence has no author. The model said so each time instead of
+  guessing, which the rubric still grades as partial or wrong because the repository does
+  contain the answer.
+- **Claude's answers are longer and always checkable.** All 120 answers carry `path:lines`
+  references (Gemini run 2: 54 of 60), 1,152 in total, and every one exists. One cites lines
+  of `embeddings.py` that exist but were not among the retrieved blocks, and it is the same
+  one in both runs (`h03`, function). None cites by block number, and none writes a
+  malformed path.
 - **Correctness is close to Gemini's.** 27 against 25 of 30 for function chunks, and 26
-  against 26 for fixed windows. Two questions of difference with one run each is inside the
-  noise. What matters more is that the models miss the same questions: `w07` (function
-  chunks) and `c04` (fixed windows) are wrong for both, and both fail to name an author in
-  `c02`. Those misses come from what was retrieved, not from the model.
-- **Claude says what the evidence lacks instead of guessing.** In `w07`, `h08` (function),
-  `h05` (fixed) and `c04` (fixed) it states that the code it would need is not in the
-  evidence, and it says where to look next. That is the right behaviour, and the rubric
-  grades it as partial or wrong because the repository does contain the answer.
+  against 26 for fixed windows in Gemini run 2. Two questions of difference is inside what a
+  single Gemini run can show, and Gemini was not repeated.
+- **The keyword check is not a measure of correctness.** It moved from 93% to 87% for
+  function chunks between the two runs while every grade stayed the same: a different
+  wording dropped two expected names, not two correct answers.
 - **Neither strategy is clearly ahead on correctness** with Claude either. Function chunks
   answer the `chunk_file` history question that fixed windows cannot, because windows carry
   no symbol names. Fixed windows answer `w07`, where the function chunk holding `upsert`
   was not retrieved, and `h08`. Across the Gemini runs and this one, the two strategies end
   within two questions of each other every time, and each loses on different questions.
-- **Latency is measured more cleanly than in the Gemini runs, but not cleanly.** The two
-  strategies ran one after the other and none of my other jobs ran next to them, but the
-  laptop is shared with other sessions. The 8.6 s median is mostly the model call. A
-  Claude answer in the single test call took 8.5 s.
+- **The latency figures are good to a factor of two at best.** Retrieval and indexing did
+  identical work in the two runs, yet indexing took 113 s and then 227 s for function
+  chunks, and retrieval p50 went from 66 ms to 277 ms. The laptop is shared with other
+  sessions. End-to-end p50 stayed between 7.9 s and 9.4 s because the model call dominates
+  it, and a single test call took 8.5 s. Use the benchmark table above for index time and
+  retrieval latency, not these rows.
 
 Limits of this measurement:
 
 - **The same judge as before, grading its own model family.** I wrote the code and read the
-  answers; a second reader may disagree on some "partial" grades.
-- **One run per strategy, 30 questions.** One question is 3.3 points. There was no repeat
-  run, and only the prompt of Gemini run 2 was used with Claude.
+  answers; a second reader may disagree on some "partial" grades. I graded the second run
+  knowing the first run's grades, which can pull the two together. I read every answer of
+  both runs in full and checked the claims behind each partial and wrong grade, and a
+  sample of the others, against the repository's source; I did not check every line number.
+- **Two runs per strategy, 30 questions.** One question is 3.3 points. Two identical runs
+  show no change in any grade, which suggests the variation from the model alone is small
+  for this model, prompt and question set, but two runs do not bound it. Gemini was run
+  once per prompt, so its run-to-run variation is not known.
 - **One model.** Only `claude-opus-5-5` was run, not a smaller Claude model, so the
   comparison with `gemini-3.5-flash-lite` is between a large and a small model as much as
   between two providers.
