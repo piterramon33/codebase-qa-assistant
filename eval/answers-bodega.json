@@ -1,0 +1,635 @@
+{
+ "judge": "Claude (the assistant that wrote the code), grading its own model family's answers: not an independent reviewer",
+ "rubric": "correct: answers what was asked and states nothing false about the code. partial: right place or mechanism but misses a part of the question or has a minor false statement. wrong: wrong place or mechanism, a materially false claim, or says the evidence lacks what the repository has. unanswered: the model call failed and the extractive listing was shown instead. For history questions, leaving out a changed file or hunk that the question covers is partial.",
+ "rubric_fixed_before_reading_answers": true,
+ "repository": "github.com/piterramon33/bodega-chatbot-mendoza at commit 5e17a43fe1e03c7ab438bb6b1336bdbdd3b0ce41 (public; 20 commits, 59 files)",
+ "questions": "eval/questions-bodega.json (written by the assistant after reading the code, not by the repository's author)",
+ "answerer": "claude:claude-opus-5-5",
+ "citation_instruction": "the second-run prompt: never cite a block by its number; always write the full path:start-end",
+ "notes": [
+  "u03's gold was corrected after the first, model-free run: it listed the files that call build_engine, but the question set points at the file that defines the symbol (app/services.py), as eval/questions.json does.",
+  "In the first fixed-size run, claude:claude-opus-5-5 did not answer w01 to w09 and the extractive listing was shown instead; the log does not say why. The nine were rerun alone with Claude on a fresh index of the same checkout. The retrieval fields (file rank, definition hit, blocks) are identical in both attempts, and the rows below are the rerun's. The first attempt is not kept here."
+ ],
+ "strategies": {
+  "function": {
+   "counts": {
+    "correct": 26,
+    "partial": 4,
+    "wrong": 0,
+    "unanswered": 0
+   },
+   "rows": [
+    {
+     "id": "w01",
+     "type": "where",
+     "question": "Where does the bot decide how to route an incoming message: greeting, request for a person, booking flow or document search?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "",
+     "unverified_references": [],
+     "answer": "The routing decision is made in `Engine._route` in `app/bot/engine.py:82-102`. It runs a fixed sequence of checks, and the first one that matches decides the reply. `Engine.handle` calls it for every incoming message (`app/bot/engine.py:74`). The order is also written up in the module docstring (`app/bot/engine.py:3-11`).\n\nOrder of checks in `_route`:\n1. **Empty text** returns the `EMPTY` reply (`app/bot/engine.py:84-85`).\n2. **Greeting** clears the conversation state and replies with `WELCOME` (`app/bot/engine.py:86-88`).\n3. **Request for a person** goes to `_handoff` with reason `\"pedido\"` (`app/bot/engine.py:89-90`).\n4. **Active booking flow** (`state[\"flow\"] == \"booking\"`) goes to `_booking_step` (`app/bot/engine.py:91-92`).\n5. **Yes/no answer to a pending handoff offer**: hands off on yes, or acknowledges the refusal on no (`app/bot/engine.py:93-97`).\n6. **Booking intent** goes to `_start_booking` (`app/bot/engine.py:98-99`). That method keeps any party size and date found in the first message (`app/bot/engine.py:159-172`).\n7. **Thanks** (`app/bot/engine.py:100-101`).\n8. **Anything else** goes to `_answer`, which is the RAG search over the docs (`app/bot/engine.py:102`). After `max_unresolved` misses in a row, `_answer` escalates to a handoff (`app/bot/engine.py:114-118`). Otherwise it offers one (`app/bot/engine.py:119-120`).\n\nThe intent checks themselves are rule-based regexes on normalized text in `app/bot/intents.py`:\n- greeting: `_GREETING` (`app/bot/intents.py:35`)\n- request for a person: `_HUMAN` (`app/bot/intents.py:11-16`)\n- yes/no: `_YES` and `_NO` (`app/bot/intents.py:32-33`)\n\n`wants_booking` (`app/bot/intents.py:86-94`) sends a message to RAG instead of the booking flow in two cases:\n- it asks *about* bookings, such as cancellation or policy (`_BOOK_INFO`)\n- it is a question without a strong request verb\n\nThe bodies of `is_greeting`, `wants_human`, `is_yes`/`is_no` and `is_thanks` are not in the evidence; only their regexes are shown."
+    },
+    {
+     "id": "w02",
+     "type": "where",
+     "question": "Where is the limit on group size enforced when someone asks for a visit for many people?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "",
+     "unverified_references": [],
+     "answer": "The group-size limit is enforced in two places in the engine, both against `self.settings.max_group`. When the number exceeds it, the bot hands off to a person with reason `\"grupo_grande\"` instead of continuing the booking.\n\n1. **In the first message.** `_start_booking` pulls the party size out of the opening text with `booking.find_people`. If it is over `max_group`, it returns a handoff using `P.HANDOFF_BIG_GROUP` before any booking state is set (`app/bot/engine.py:160-163`). `find_people` only picks up anchored mentions such as \"4 personas\", \"somos cuatro\" or a trailing \"para 3\" (`app/bot/booking.py:103-105`, `app/bot/booking.py:108-115`). So \"quiero una reserva\" never triggers the check (`tests/test_booking_prefill.py:34-41`).\n\n2. **At the \"personas\" step of the flow.** `_booking_step` parses the answer and runs the same comparison and handoff before storing `data[\"people\"]` (`app/bot/engine.py:241-246`).\n\nThe handoff reason `grupo_grande` is one of the documented values in the `handoffs` table (`app/storage/db.py:51`).\n\nThe evidence doesn't show where `max_group` is defined or what its default is (a settings/config module). It also doesn't show the text of `HANDOFF_BIG_GROUP` in the prompts module."
+    },
+    {
+     "id": "w03",
+     "type": "where",
+     "question": "Where are the Spanish month names mapped to month numbers?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "",
+     "unverified_references": [],
+     "answer": "In the `MONTHS` dict at `app/bot/booking.py:15-18`. It maps each lowercase Spanish month name to its number, and accepts both \"septiembre\" and \"setiembre\" for 9.\n\nHow it's used:\n- `parse_date` uses it for phrases like \"15 de marzo\" or \"el 15 de marzo de 2027\". It matches `<day> de <month>` and looks the month up with `MONTHS.get(m[2])`, returning no date if the word isn't a known month (`app/bot/booking.py:54-56`). The input is passed through `normalize` first (`app/bot/booking.py:42`), so the lookup keys are lowercase.\n- The reverse mapping, from number to name, is the `MONTH_NAMES` list (`app/bot/booking.py:20-21`). Index 0 is `None`, so `MONTH_NAMES[d.month]` lines up with the month number. `format_date` uses it to build output like \"lunes 15 de marzo de 2027\" (`app/bot/booking.py:132-133`)."
+    },
+    {
+     "id": "w04",
+     "type": "where",
+     "question": "Where is it checked that a requested visit date is not a Sunday?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "",
+     "unverified_references": [],
+     "answer": "The Sunday check is in `parse_date`. After the range checks, a date whose `weekday()` falls in `CLOSED_WEEKDAYS` is rejected with the error key `\"fecha_domingo\"` (`app/bot/booking.py:65-66`). `CLOSED_WEEKDAYS = {6}` (Sunday) is defined at `app/bot/booking.py:29`, with a comment pointing to the \"Domingos no hay visitas\" rule in horarios.md.\n\nHow the check is used:\n- **In-passing dates:** `find_date` calls `parse_date` and keeps any error other than a plain unparseable `\"fecha\"`, so a Sunday date mentioned in the first message comes back as `(None, \"fecha_domingo\")` (`app/bot/booking.py:118-121`).\n- **Booking start:** `Engine._start_booking` turns that error into a hint via `P.INVALID[date_error]` (`app/bot/engine.py:168`, `app/bot/engine.py:186-187`).\n- **Test:** `test_date_in_passing` covers the Sunday case with `\"6/12\"` (`tests/test_booking_prefill.py:50`)."
+    },
+    {
+     "id": "w05",
+     "type": "where",
+     "question": "Where is a user's id turned into the hash that gets stored?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "",
+     "unverified_references": [],
+     "answer": "The raw user id is hashed in `hash_user` at `app/storage/db.py:64-65`. It returns an HMAC-SHA256 of the string `\"channel:user_id\"`, keyed with the configured secret. `Engine.handle` calls it on every incoming message at `app/bot/engine.py:69`, using `self.settings.user_id_secret`.\n\nFrom that point only `user_hash` is passed on:\n- The conversation is looked up with it (`app/bot/engine.py:70`).\n- Both the user and bot messages are logged under it (`app/bot/engine.py:72`, `app/bot/engine.py:79`). These go through `Store.log`, which inserts into `messages` (`app/storage/db.py:116-121`).\n- The `Store` writers for bookings and handoffs also take a `user_hash` rather than a raw id (`app/storage/db.py:129-136`, `app/storage/db.py:138-144`). Their call sites aren't in the evidence shown.\n\nThe module docstring gives the reason for this design. Raw IDs are never stored, and a keyed HMAC is used instead of plain SHA-256 so the hashed Telegram IDs or phone numbers can't be reversed by brute force (`app/storage/db.py:3-5`). Accordingly, every table in the schema has a `user_hash` column and no user-id column (`app/storage/db.py:18-55`)."
+    },
+    {
+     "id": "w06",
+     "type": "where",
+     "question": "Where is the SQLite schema of the handoffs table defined?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "",
+     "unverified_references": [],
+     "answer": "The `handoffs` table is defined in the `SCHEMA` string in `app/storage/db.py:47-55`, a `CREATE TABLE IF NOT EXISTS handoffs (...)` statement inside the larger schema literal at `app/storage/db.py:18-57`.\n\nColumns:\n- `id` is an autoincrement primary key.\n- `user_hash` holds the HMAC of the user ID, never the ID in clear text (`app/storage/db.py:3-5`).\n- `channel` records the channel the conversation came from.\n- `reason` is documented as `pedido | sin_resolver | grupo_grande` (`app/storage/db.py:51`).\n- `last_message` is nullable.\n- `status` defaults to `'abierta'` (`app/storage/db.py:53`).\n- `created_at` records when the handoff was created.\n\nRelated code:\n- Rows are inserted by `Store.add_handoff` (`app/storage/db.py:138-144`), which `Engine._handoff` calls (`app/bot/engine.py:138`).\n- Rows are read back by `Store.handoffs` (`app/storage/db.py:150-152`), which the console's `/derivaciones` command uses (`app/channels/console.py:32-35`)."
+    },
+    {
+     "id": "w07",
+     "type": "where",
+     "question": "Where are the documents split into sections by heading?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "",
+     "unverified_references": [],
+     "answer": "Documents are split by heading in `split_markdown` at `app/rag/chunk.py:61-84`. `chunk` calls it for every `.md` file (`app/rag/chunk.py:90-91`).\n\nHow the split works:\n- The first `# ` line becomes the document title (`app/rag/chunk.py:72-74`).\n- Each `## ` line starts a new section named after that heading (`app/rag/chunk.py:75-77`).\n- Lines starting with `>` are notes for humans and are skipped (`app/rag/chunk.py:70-71`).\n- Text before the first `##` is filed under the title. Empty sections are dropped (`app/rag/chunk.py:80-83`).\n\nWhat happens next:\n- Non-markdown pages (PDFs, plain text) are not split by heading. Each page becomes a single section labelled `p. N` (`app/rag/chunk.py:92-93`).\n- Every section body is then cut into overlapping word windows by `split_text` (`app/rag/chunk.py:94-96`, `app/rag/chunk.py:44-58`). Long sections can therefore produce several chunks that share the same heading.\n\nTests:\n- `tests/test_retrieval.py:94-98` checks the title, the `>` notes and the section handling.\n- `tests/test_retrieval.py:85-91` checks that a wine and its price end up in one chunk."
+    },
+    {
+     "id": "w08",
+     "type": "where",
+     "question": "Where is the system prompt for the answering model written?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "",
+     "unverified_references": [],
+     "answer": "The system prompt is the `SYSTEM_PROMPT` constant in `app/rag/answer.py:15-26`. It is an f-string in Spanish (Rioplatense) that tells the model to:\n\n- use only the numbered context fragments and cite them as `[n]` (`app/rag/answer.py:16-20`)\n- never invent prices, stock, dates or schedules (`app/rag/answer.py:21`)\n- not confirm bookings (`app/rag/answer.py:22`)\n- reply exactly with the `NO_SE` sentinel when the fragments aren't enough (`app/rag/answer.py:23`). `NO_SE` is defined at `app/rag/answer.py:13`.\n\n**Where it's used:** `ApiLLM.__call__` sends it as the `system` message, with the built context and question as the `user` message (`app/rag/answer.py:56-60`). Those messages go through `_complete`, which tries each configured model in turn (`app/rag/answer.py:68-88`).\n\n**Test coverage:** a test checks that the system message contains `NO_SE` and \"rioplatense\" (`tests/test_api_and_guards.py:73-74`).\n\n**Follow-up rewriting:** `ApiLLM.rewrite` does not use this prompt. It builds its own messages with `rewrite_messages` from `followup.py` (`app/rag/answer.py:62-66`), and that file isn't in the evidence."
+    },
+    {
+     "id": "w09",
+     "type": "where",
+     "question": "Where does retrieval return nothing when even the best match scores below the minimum?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "",
+     "unverified_references": [],
+     "answer": "In `Rag.search`: if there are no hits, or the top hit's score is below `settings.min_score`, it returns `[]` (`app/rag/retriever.py:92-93`). Otherwise it returns all top-k hits unfiltered (`app/rag/retriever.py:94`).\n\n- **Only the best match is checked.** The docstring explains that `MIN_SCORE` decides whether the question is about the docs at all. It does not drop individual chunks. Its example: a FAQ entry scores 0.55 and the Chardonnay chunk 0.52, and the LLM needs both (`app/rag/retriever.py:84-88`).\n- **What happens to the empty result.** `Rag.answer` calls `search` and, when it gets nothing, returns an unresolved `RagAnswer` without calling the LLM, so no tokens are spent (`app/rag/retriever.py:111-113`).\n- **Checking the threshold.** `scripts/search.py` runs the same embed-and-search step but skips the gate. It prints each hit with ✔ or ✘ against `min_score` (`scripts/search.py:32-36`). The README suggests 0.54 for `gemini-embedding-2` and notes that 0.30 for `text-embedding-3-small` has not been calibrated (`README.md:252-255`)."
+    },
+    {
+     "id": "w10",
+     "type": "where",
+     "question": "Where is the secret token of a Telegram webhook request verified?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "",
+     "unverified_references": [],
+     "answer": "The check happens in `TelegramChannel.verify` (`app/channels/telegram.py:24-28`). The `/webhook/telegram` handler calls it with the `X-Telegram-Bot-Api-Secret-Token` header (`app/main.py:65-66`).\n\nHow it works:\n- `verify` compares the header to the configured `webhook_secret` using `hmac.compare_digest`. A missing header is treated as `\"\"` (`app/channels/telegram.py:28`).\n- If no secret is configured, it returns `True` and accepts every request. The code comments this as \"dev mode\" (`app/channels/telegram.py:26-27`).\n- If the check fails, the handler returns HTTP 401 `\"bad secret token\"` before it parses the body (`app/main.py:65-66`).\n\nWhere the secret comes from:\n- `build_telegram` passes `settings.telegram_webhook_secret` into `TelegramChannel` (`app/services.py:18`), and the constructor stores it (`app/channels/telegram.py:18`).\n- `scripts/set_webhook.py` registers the same secret with Telegram as `secret_token` when it calls `setWebhook` (`scripts/set_webhook.py:42-43`). Telegram then echoes it back in the header. If the secret is empty, the script only prints a warning (`scripts/set_webhook.py:35-36`)."
+    },
+    {
+     "id": "w11",
+     "type": "where",
+     "question": "Where is the signature of a WhatsApp request checked?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "",
+     "unverified_references": [],
+     "answer": "The signature is checked in the `POST /webhook/whatsapp` handler (`app/main.py:87-89`), which calls `WhatsAppChannel.verify_signature` (`app/channels/whatsapp.py:38-43`).\n\n- **The handler.** It reads the raw request body (`app/main.py:87`) and passes it, together with the `X-Hub-Signature-256` header, to `verify_signature`. If the check fails, it returns 401 \"bad signature\" (`app/main.py:88-89`). Only after that is the JSON parsed and the messages queued (`app/main.py:90-91`).\n- **The check.** It computes `\"sha256=\" + HMAC-SHA256(app_secret, body)` and compares it to the header with `hmac.compare_digest` (`app/channels/whatsapp.py:42-43`).\n- **Dev-mode bypass.** If no app secret is configured, `verify_signature` returns `True` without checking anything (`app/channels/whatsapp.py:40-41`). The secret comes from `settings.whatsapp_app_secret` in `build_whatsapp` (`app/services.py:28`). If `WHATSAPP_APP_SECRET` is left empty, every POST is accepted unsigned.\n\nThe `GET` on the same path is a different step: it handles the `hub.challenge` subscription handshake, not signatures (`app/main.py:71-80`)."
+    },
+    {
+     "id": "w12",
+     "type": "where",
+     "question": "Where are all the fixed messages the bot sends kept?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "Retrieval did not put prompts.py in the top 5, but the answer cites it and every reference is inside the evidence the model was given.",
+     "unverified_references": [],
+     "answer": "They live in `app/bot/prompts.py`. Its module docstring says so: \"Every fixed message the bot sends, in one place (Rioplatense Spanish, short)\" (`app/bot/prompts.py:1`). The conversation engine imports the module as `P` (`app/bot/engine.py:30`).\n\nWhat the file holds:\n- **Greeting, empty input and thanks:** `WELCOME`, `EMPTY`, `THANKS` (`app/bot/prompts.py:3-8`).\n- **\"Not found\" and declining a handoff:** `NOT_FOUND`, `NOT_FOUND_IN_FLOW`, `DECLINED_HANDOFF` (`app/bot/prompts.py:10-15`).\n- **Handoff messages:** these cover handing off on request, after unresolved questions, and for big groups (`app/bot/prompts.py:17-28`). The file also has the admin alert template `ADMIN_ALERT` (`app/bot/prompts.py:29`). That alert goes to `ADMIN_CHAT_ID` or to the log through `build_notifier` (`app/services.py:33-37`).\n- **Source citation and technical error:** `SOURCE_LINE`, `TECH_ERROR` (`app/bot/prompts.py:31-35`).\n- **Booking flow:**\n  - Intro and first prompt (`app/bot/prompts.py:38-40`).\n  - Details captured from the first message, bad date, and availability (`app/bot/prompts.py:42-45`).\n  - The per-field `ASK` questions (`app/bot/prompts.py:46-52`) and `INVALID` errors (`app/bot/prompts.py:54-64`).\n  - Summary, done, discarded, cancelled, and resume or already-booking messages (`app/bot/prompts.py:65-73`).\n\nReplies generated by the RAG/LLM are not fixed messages, so they are not in this file. The console output printed by `scripts/telegram_polling.py` is not in it either (`scripts/telegram_polling.py:63`, `scripts/telegram_polling.py:73`)."
+    },
+    {
+     "id": "w13",
+     "type": "where",
+     "question": "Where does the answering model fall back to another model when the provider returns an overload error?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "",
+     "unverified_references": [],
+     "answer": "The fallback happens in `ApiLLM._complete`. It loops over the configured models and moves to the next one when the provider returns a retryable status. That set is `RETRYABLE = {429, 500, 502, 503, 504}`, described as \"overloaded / quota / transient\" (`app/rag/answer.py:40`, `app/rag/answer.py:73-81`).\n\nHow it works:\n- **Retryable errors**: an `openai.APIStatusError` with a status in `RETRYABLE` is recorded and the loop continues. Any other status is re-raised immediately (`app/rag/answer.py:78-81`). Timeouts and connection errors also fall through to the next model (`app/rag/answer.py:82-83`). Each failure logs \"trying the next model\" (`app/rag/answer.py:87`).\n- **All models fail**: the last error is raised (`app/rag/answer.py:88`). `Engine.handle` catches it and replies with `P.TECH_ERROR` (`app/bot/engine.py:75-77`).\n- **Model list**: built in `__init__` as the main model followed by the fallbacks, with blanks and duplicates of the main model removed (`app/rag/answer.py:52`). The client is created with `timeout=30, max_retries=1` so a slow model fails quickly and the loop moves on (`app/rag/answer.py:49-50`).\n- **Configuration**: the fallbacks come from `Settings.llm_fallback_models` (`app/config.py:39`), which `make_llm` passes in (`app/rag/answer.py:138-140`).\n- **Coverage**: both answering (`app/rag/answer.py:56-60`) and follow-up rewriting (`app/rag/answer.py:62-66`) go through `_complete`, so they use the same fallback chain."
+    },
+    {
+     "id": "h01",
+     "type": "how",
+     "question": "How is a phone number validated and cleaned in the booking flow?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "",
+     "unverified_references": [],
+     "answer": "Phone numbers are checked and normalised by `booking.parse_phone`, a plain regex parser with no LLM. It strips whitespace, accepts only phone-like characters, requires 8–15 digits, and returns the digits alone, keeping a leading `+` if there was one (`app/bot/booking.py:124-129`).\n\n**Validation and cleaning (`parse_phone`)**\n- It trims the input and pulls out only the digits with `re.sub(r\"\\D\", \"\", t)` (`app/bot/booking.py:125-126`).\n- The whole text must match `[+\\d\\s\\-().]+`, so only digits, `+`, spaces, hyphens, parentheses and dots are allowed. The digit count must also be between 8 and 15 (`app/bot/booking.py:127`).\n- On success it returns `\"+\"` (if the input started with one) followed by the digits, with no error (`app/bot/booking.py:128`).\n- Otherwise it returns `(None, \"telefono\")`. That second value is the error key, which the module docstring says maps to `prompts.INVALID` (`app/bot/booking.py:3-4`, `app/bot/booking.py:129`).\n- The tests show what this produces:\n  - `\"+54 9 261 555-0101\"` becomes `\"+5492615550101\"`.\n  - `\"(261) 555-0101\"` becomes `\"2615550101\"`.\n  - `\"123\"` and `\"mi cel\"` are rejected.\n  \n  (`tests/test_booking.py:148-153`)\n\n**How the engine uses it**\n- `Engine._parse` falls through to `parse_phone` for the `telefono` step (`app/bot/engine.py:251-258`).\n- In `_booking_step`, a returned error goes to `self._invalid(...)` (`app/bot/engine.py:231-233`). A valid value is stored as `data[\"phone\"]` and the flow moves to the next step (`app/bot/engine.py:247-249`).\n- When the user confirms, the cleaned phone is saved through `store.add_booking` (`app/bot/engine.py:219-225`, `app/storage/db.py:129-136`). It goes into the `phone TEXT NOT NULL` column of `booking_requests` (`app/storage/db.py:43`)."
+    },
+    {
+     "id": "h02",
+     "type": "how",
+     "question": "How does the bot recognise that a message asks to talk to a person?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "Right pattern, three forms and routing order. It does not name wants_human, the function that applies the pattern, and says it is not in the evidence; the keyword check flags this.",
+     "unverified_references": [],
+     "answer": "The bot uses a fixed regex, `_HUMAN`, on normalized text (lowercase, no accents), not the LLM (`app/bot/intents.py:1-5`, `app/bot/intents.py:9`). The pattern matches any of three forms (`app/bot/intents.py:11-16`):\n\n1. **A verb followed later by a \"person\" noun.** Verbs include `hablar`, `comunicar…`, `contactar…`, `pasame/pasarme/pasas/pasar`, `deriva…`, `atiend…`, `atender`. Nouns include `persona`, `humano`, `alguien`, `asesor…`, `operador…`, `agente`, `emplead…`, `encargad…`, `equipo`, `gente`. For example, \"quiero hablar con una persona\" (`app/bot/intents.py:12-13`).\n2. **A standalone word**: `humano`, `operador(a)` or `asesor(a)` (`app/bot/intents.py:14`).\n3. **The `/humano` command** at the start of the message (`app/bot/intents.py:15`).\n\nIn the engine's routing order, this check is step 2. It comes right after greeting/empty text and before any active booking flow, so it interrupts a booking (`app/bot/engine.py:3-6`). A separate path can also lead to a handoff: after `MAX_UNRESOLVED` RAG answers in a row with no answer, or when the user answers yes to \"¿te paso con una persona?\" (`app/bot/engine.py:7`, `app/bot/engine.py:11`).\n\nOn a handoff, `Engine._handoff` does four things:\n- records it with `store.add_handoff` (`app/bot/engine.py:138`)\n- clears the conversation state and the unresolved counter (`app/bot/engine.py:139-140`)\n- sends an admin alert, ignoring any failure so the user still gets a reply (`app/bot/engine.py:141-148`)\n- returns a `Reply` with intent `\"derivacion\"` and `handoff=True` (`app/bot/engine.py:149`)\n\nThe evidence doesn't include the function in `intents.py` that applies `_HUMAN`, or the engine code that calls it. So I can't show the exact call site or confirm that it uses `search` rather than `match`."
+    },
+    {
+     "id": "h03",
+     "type": "how",
+     "question": "How is a follow-up question such as '¿y el Chardonnay?' rewritten before searching?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "",
+     "unverified_references": [],
+     "answer": "Before retrieval, the engine passes the last searched question (if it is recent enough) to `Rag.answer`. `Rag.standalone` then asks the LLM to rewrite the message as a full question, but only when it looks like a follow-up. Retrieval runs on that rewritten query.\n\n**Step by step**\n\n1. **Previous question.** `Engine._answer` calls `self.rag.answer(text, previous=self._previous_question(conv))` (`app/bot/engine.py:106`).\n   - `_previous_question` returns `conv.state[\"last_q\"]` only if it is younger than `followup_minutes`, and returns `None` when that setting is ≤ 0 (`app/bot/engine.py:122-131`).\n   - After answering, the query that was searched (already standalone) is stored as the new `last_q`, even when the answer was unresolved (`app/bot/engine.py:108-110`).\n\n2. **Gate.** `Rag.answer` first computes `query = self.standalone(question, previous)` and searches with it (`app/rag/retriever.py:110-111`). `standalone` returns the question unchanged in three cases (`app/rag/retriever.py:101-102`):\n   - there is no previous question,\n   - there is no rewriter,\n   - `looks_like_followup(question)` is false.\n\n   The heuristics behind that check are regexes in `app/rag/followup.py:27-33`:\n   - messages starting with \"y/e/tambien/entonces/pero/ah/che\",\n   - pointing-back words like \"ese\", \"el mismo\", \"el de\",\n   - very short messages (`MAX_SHORT_TOKENS = 2`).\n\n   The body of `looks_like_followup` itself isn't in the evidence.\n\n3. **Rewrite.** The rewriter defaults to the LLM's `rewrite` method. The offline model has none, so offline nothing is rewritten (`app/rag/retriever.py:48-50`).\n   - `ApiLLM.rewrite` sends `rewrite_messages(question, previous)` through the same models and fallbacks as answers (`app/rag/answer.py:62-66`).\n   - The system prompt is `REWRITE_PROMPT` (`app/rag/followup.py:18-25`). It tells the model to complete the new message using only what is missing from the previous one. If the message already stands alone, the model must return it unchanged, and it must not answer the question or add facts.\n   - A test shows the user message format is `\"Pregunta anterior: …\\nMensaje nuevo: ¿y el Chardonnay?\"` and that the expected output is `\"¿Cuánto sale el Chardonnay?\"` (`tests/test_followups.py:227-232`).\n\n4. **Safety net.** The output passes through `clean_rewrite(..., question)`. Any exception falls back to the original question with a warning (`app/rag/retriever.py:103-107`). `clean_rewrite`'s implementation isn't shown.\n\n**What the rewrite does not affect**\n\nThe rewrite only changes the search query. The answer is still generated from the retrieved fragments and must cite them, and earlier bot replies are never shown to the answer model (`app/rag/followup.py:7-9`, `app/rag/retriever.py:114-119`). On handoff, staff see what the follow-up meant as `text (→ query)` (`app/bot/engine.py:116-117`)."
+    },
+    {
+     "id": "h04",
+     "type": "how",
+     "question": "How does the engine decide to hand a conversation over to a person after questions it could not answer?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "",
+     "unverified_references": [],
+     "answer": "The engine keeps a per-conversation miss counter. Each RAG answer that comes back unresolved increments it. Once it reaches `settings.max_unresolved`, the engine hands off with reason `\"sin_resolver\"`. Before that limit, it offers a person, and the user can accept.\n\n**Counting misses (`Engine._answer`)**\n- A resolved answer resets `conv.unresolved` to 0 (`app/bot/engine.py:111-113`).\n- Otherwise the counter is incremented (`app/bot/engine.py:114`).\n- If the counter is now `>= self.settings.max_unresolved`, it calls `_handoff(conv, \"sin_resolver\", ...)` with `P.HANDOFF_UNRESOLVED` (`app/bot/engine.py:115-118`).\n- The text passed to staff includes the rewritten follow-up query, e.g. `\"¿y el de 2020?\" (→ ...)`, so they can see what the user meant (`app/bot/engine.py:116-117`).\n- Below the limit, it sets `offered_handoff` and replies with `P.NOT_FOUND`, intent `\"sin_respuesta\"` (`app/bot/engine.py:119-120`).\n\n**What counts as \"unresolved\" (`Rag.answer`)**\nAn answer is unresolved in three cases:\n- no search hits (`app/rag/retriever.py:112-113`);\n- the LLM reply starts with `NO_SE` (`app/rag/retriever.py:118-119`);\n- the reply has no valid citation (`app/rag/retriever.py:117-119`).\n\n**Accepting the offer**\nOn the next message, `_route` pops `offered_handoff`:\n- a \"yes\" hands off, also with reason `\"sin_resolver\"` (`app/bot/engine.py:93-95`);\n- a \"no\" returns `P.DECLINED_HANDOFF` (`app/bot/engine.py:96-97`).\n\nThis is tested in `tests/test_handoff_and_privacy.py:52-55`.\n\n**Exceptions and related paths**\n- Side questions asked during a booking go through `_invalid`. They call `rag.answer` directly and explicitly do not count toward the limit (`app/bot/engine.py:263-268`).\n- An explicit request for a person hands off right away with reason `\"pedido\"`, before any of this logic runs (`app/bot/engine.py:89-90`).\n\n**The limit's value**\nThe evidence doesn't show the configured value of `max_unresolved`. The test expects a handoff on the second miss, which implies 2 (`tests/test_handoff_and_privacy.py:34-41`), and the module docstring describes the same rule (`app/bot/engine.py:11`)."
+    },
+    {
+     "id": "h05",
+     "type": "how",
+     "question": "How are citation markers such as [1, 2] in the model's answer turned into sources for the user?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "",
+     "unverified_references": [],
+     "answer": "`Rag.answer` parses the `[n]` markers with a regex and maps each valid number to the matching retrieved chunk's label. The markers are then stripped from the text, and the engine appends the labels as a source line.\n\n**Step by step:**\n\n1. **Matching markers.** `CITATION` matches `[2]`, grouped `[1, 3]` and adjacent `[1][3]` (`app/rag/retriever.py:16-17`).\n2. **Extracting numbers.** Each matched group is split on commas and converted to ints (`app/rag/retriever.py:115`).\n3. **Validating.** `dict.fromkeys` removes duplicates while keeping first-cited order. Only numbers in `1..len(hits)` are kept (`app/rag/retriever.py:116`).\n4. **Rejecting unsupported answers.** If the model answered with `NO_SE` or no valid citation remains, the answer is returned as unresolved with empty text (`app/rag/retriever.py:117-119`).\n5. **Mapping to sources.** Each valid `n` points to `hits[n - 1]`:\n   - `sources` holds the deduplicated `chunk.label` values (`app/rag/retriever.py:120`), described as `\"file.md › Section\"` (`app/rag/retriever.py:35`).\n   - `files` holds the deduplicated `chunk.source` values (`app/rag/retriever.py:121`).\n6. **Cleaning the text.** The markers are removed, and leftover commas before punctuation are cleaned up, e.g. `\"28.000,, y\"` (`app/rag/retriever.py:122-123`). The raw output with markers is kept in `raw` (`app/rag/retriever.py:37`).\n7. **Showing it to the user.** `Engine._with_sources` appends `P.SOURCE_LINE` with the sources joined by `\"; \"` (`app/bot/engine.py:134-135`). This is used for normal answers (`app/bot/engine.py:113`) and for info questions asked while starting a booking (`app/bot/engine.py:177-180`). In both cases the sources are also passed as a tuple on the `Reply`.\n\nThe evidence doesn't show the text of `P.SOURCE_LINE` itself, so the exact wording of the source line isn't visible here."
+    },
+    {
+     "id": "h06",
+     "type": "how",
+     "question": "How does the offline answer model choose which sentence to return?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "",
+     "unverified_references": [],
+     "answer": "**It returns the sentence from the retrieved chunks that shares the most tokens with the question, tagged with that chunk's citation number.** If the question contains a word the documents never use, it refuses first. This is all in `OfflineLLM.__call__` (`app/rag/answer.py:118-132`).\n\n1. **Unknown-word guard.** The question is tokenized into a set (`app/rag/answer.py:119`). If a vocabulary is available and any question token is at least 4 characters long, not in `GENERIC` and not in the docs vocabulary, it returns `NO_SE` immediately (`app/rag/answer.py:120-122`). The docstring explains why: asked about a Syrah, it should not answer with the Chardonnay's price (`app/rag/answer.py:99-101`).\n2. **Split into candidates.** Each hit's chunk text is split on newlines or after `.`, `!` or `?` (`app/rag/answer.py:124-125`). Each piece is trimmed of leading `->`/`-` bullet markers, and empty pieces are skipped (`app/rag/answer.py:126-128`).\n3. **Score by overlap.** The score is the number of distinct tokens a line shares with the question (`app/rag/answer.py:129`). Only a strictly higher score replaces the current best, so on ties the earliest line in the highest-ranked hit wins (`app/rag/answer.py:130-131`).\n4. **Return.** It returns `\"<line> [n]\"`, where `n` is the 1-based hit index, or `NO_SE` if no line overlaps at all (`app/rag/answer.py:132`). The test at `tests/test_retrieval.py:106-108` checks that last case.\n\n`Rag.answer` then handles this output like any LLM answer. It parses the `[n]` citation, treats `NO_SE` or a missing valid citation as unresolved, and strips the citation from the text shown to the user (`app/rag/retriever.py:114-125`).\n\nThis model is used only when `settings.offline` is set (`app/rag/answer.py:136-137`). It also cannot rewrite follow-up questions (`app/rag/retriever.py:48-50`).\n\nThe evidence does not show how `_vocabulary()`, `GENERIC` or `tokens` are defined, so I can't tell you which words count as generic or how text is tokenized."
+    },
+    {
+     "id": "h07",
+     "type": "how",
+     "question": "How does the app notice that the documents changed and the index must be rebuilt?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "",
+     "unverified_references": [],
+     "answer": "On every startup the app re-reads and re-chunks `docs/`, computes a fingerprint of those chunks, and compares it with the fingerprint stored alongside the vector index. If the fingerprints differ, the app re-ingests; otherwise it reuses the existing index.\n\n**The check.** `Rag.ensure_index` calls `self._chunks()` and then triggers `self.ingest(chunks)` in any of three cases (`app/rag/retriever.py:76-79`):\n- the index is empty;\n- the stored `embed_model` differs from the current embedder's name;\n- `self.index.fingerprint != self.fingerprint(chunks)`.\n\nOtherwise it just returns the current count (`app/rag/retriever.py:80`). The docstring explains the trade-off: reading and chunking is cheap, and only embedding costs API calls, so embedding happens only when something changed (`app/rag/retriever.py:73-75`).\n\n**Where the fingerprint is stored.** `VectorIndex.reset` recreates the Chroma collection with `embed_model` and `fingerprint` in its metadata (`app/rag/index.py:39-46`). The evidence doesn't show `ingest` itself, but this suggests it calls `reset` with the new fingerprint.\n\n**When it runs.**\n- At app startup, `build_engine` calls `rag.ensure_index()` (`app/services.py:43-45`).\n- `scripts/search.py` also calls it (`scripts/search.py:29-30`).\n- The README documents this as automatic reindexing on startup when `docs/` or the embedding model changed (`README.en.md:159-160`).\n\n**Test coverage.** `tests/test_booking_prefill.py:138-146` checks that a second `ensure_index` with unchanged docs does not ingest again. It then edits a doc (12.000 → 13.500) and checks that the next call re-ingests and that search returns the new text.\n\n**What the evidence doesn't show:**\n- the body of `Rag.fingerprint`. `hashlib` is imported in `app/rag/retriever.py:4`, which suggests it hashes the chunks, but that isn't visible here.\n- the `VectorIndex.fingerprint` and `embed_model` properties that read the metadata back.\n\nThe docstring also mentions chunk settings changing. Presumably the fingerprint covers those, since they would change the chunks, but that can't be confirmed from these blocks."
+    },
+    {
+     "id": "h08",
+     "type": "how",
+     "question": "How does the polling script cope with network failures?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "partial",
+     "note": "Describes the retry loop and the token redaction correctly, but presents as a gap that engine.handle has no try around it and that an OpenAI connection error would escape main. Engine.handle catches every exception from _route and replies with TECH_ERROR (app/bot/engine.py:73-77), so there is no such gap.",
+     "unverified_references": [],
+     "answer": "**The script waits and retries every 5 seconds instead of exiting.** At startup this goes through a generic `retry` helper. During polling, an inline `try/except` around `getUpdates` does the same job. Only a rejected token stops it.\n\n**Deciding what counts as temporary.** `is_temporary` treats these as worth waiting for:\n- any `httpx.HTTPError`;\n- `openai.APIConnectionError` and `openai.InternalServerError`;\n- HTTP status errors, except 401 and 404, which is how Telegram answers a bad token (`scripts/telegram_polling.py:23-27`).\n\n**Startup.** `retry(step, what, token)` runs `step()` in a loop.\n- On a temporary error it prints the message, sleeps `RETRY_SECONDS` (5) and tries again. Anything else is re-raised (`scripts/telegram_polling.py:30-40`, `scripts/telegram_polling.py:20`).\n- Before printing, it replaces the bot token with `<token>`, because httpx includes the request URL in error messages (`scripts/telegram_polling.py:38-39`).\n- `main` wraps index building in `retry`, since that can call the embeddings API (`scripts/telegram_polling.py:61-62`).\n- `connect` wraps `deleteWebhook` and `getMe` the same way (`scripts/telegram_polling.py:45-47`).\n- If Telegram rejects the token, `connect` turns the error into a `SystemExit` with a clear message. It uses `from None` so the traceback, which would contain the token, isn't printed (`scripts/telegram_polling.py:48-50`).\n\n**While polling.**\n- Any `httpx.HTTPError` from `getUpdates` is printed with the token redacted, followed by a 5 s sleep and `continue` (`scripts/telegram_polling.py:66-75`).\n- If sending a reply fails, it prints \"could not send the reply\" and moves on. That reply is not retried (`scripts/telegram_polling.py:81-84`).\n\n**A gap in the polling loop.** `engine.handle(...)` at `scripts/telegram_polling.py:80` has no `try` around it. An OpenAI connection error raised during message handling would therefore escape `main`. Only `KeyboardInterrupt` is caught at the top level (`scripts/telegram_polling.py:90-94`). Whether `engine.handle` catches such errors internally isn't shown in the evidence.\n\nThe README describes the same behaviour: retries every 5 seconds, stops on a rejected token (`README.en.md:124-125`)."
+    },
+    {
+     "id": "h09",
+     "type": "how",
+     "question": "How is a leading greeting such as '¡Hola!' stripped from an answer?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "",
+     "unverified_references": [],
+     "answer": "The model's reply goes through `strip_greeting`, which removes one short opening greeting with the `GREETING` regex and then capitalises whatever follows. `Rag.answer` calls it as the last cleanup step, after citations are removed: `app/rag/retriever.py:122-124`.\n\n**The pattern** (`app/rag/retriever.py:20`) is case-insensitive and matches:\n- leading whitespace and an optional `¡`;\n- `hola`, `buenas` or `buen día`/`buen dia`, followed by a word boundary;\n- up to 15 more characters that are not `!.,?` or a newline (e.g. \" a todos\");\n- a closing `!`, `.` or `,`, plus any whitespace after it.\n\nThe comment at `app/rag/retriever.py:18-19` gives the reason. The bot has already greeted the user with `prompts.WELCOME`, so a \"¡Hola! Sí, hay wifi…\" in the middle of a chat should lose the greeting. Only a short greeting up to its first punctuation mark is removed, never the answer itself.\n\n**The function** (`app/rag/retriever.py:24-28`):\n- substitutes only the first match (`count=1`);\n- returns the original text unchanged if nothing matched (`rest == text`) or if removing the greeting would leave an empty string;\n- otherwise uppercases the first character of the remainder, so \"¡Hola! sí, hay wifi\" becomes \"Sí, hay wifi\".\n\nThis is separate from `intents.is_greeting` (`app/bot/intents.py:113-114`). That function checks whether the user's message is itself just a greeting, and the engine routes it to `P.WELCOME` at `app/bot/engine.py:86-88`."
+    },
+    {
+     "id": "h10",
+     "type": "how",
+     "question": "How is the booking summary built once every field has been collected?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "",
+     "unverified_references": [],
+     "answer": "**`Engine._next_step` builds the summary.** Once none of the four fields is missing, it formats the `P.SUMMARY` template with the collected data and appends the confirmation question.\n\nHow it works:\n\n- **Finding missing fields.** It checks the fields in order: `nombre`/name, `fecha`/date, `personas`/people, `telefono`/phone. It asks for the first one missing from `data` (`app/bot/engine.py:194-197`).\n- **Building the summary.** With everything filled in, it sets `st[\"step\"] = \"confirmar\"` (`app/bot/engine.py:198`). It then calls `P.SUMMARY.format(...)` (`app/bot/engine.py:199-204`) with:\n  - `name` as stored;\n  - `date`, parsed back from its ISO string with `date.fromisoformat` and rendered by `booking.format_date`;\n  - `people`, rendered by `booking.format_people`;\n  - `phone` as stored.\n- **The reply.** It is `f\"{prefix}{summary} {P.ASK['confirmar']}\"` with intent `\"reserva\"` (`app/bot/engine.py:205`). The optional `prefix` lets a caller prepend text. For example, after the name step it passes `P.GOT_NAME` (`app/bot/engine.py:237`).\n- **Where it is triggered.** `_booking_step` calls `_next_step` after storing each parsed field (`app/bot/engine.py:235-249`). The summary therefore appears right after the last missing field is supplied. Fields already captured from the first message by `_start_booking` (`app/bot/engine.py:165-171`) are skipped.\n- **After the summary.** In the `confirmar` step, a \"yes\" stores the request as `'pendiente'` via `Store.add_booking` (`app/bot/engine.py:219-225`, `app/storage/db.py:129-136`). A \"no\" discards it (`app/bot/engine.py:226-228`).\n\nNot shown in the evidence: the `P.SUMMARY` and `P.ASK['confirmar']` template text (in `app/bot/prompts`), and the bodies of `booking.format_date` and `booking.format_people` (in `app/bot/booking.py`)."
+    },
+    {
+     "id": "u01",
+     "type": "usage",
+     "question": "What does `normalize` do and where is it used?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "partial",
+     "note": "Says every rule-based matcher and parser runs input through normalize; parse_name and parse_phone do not. The list of callers also leaves out followup.py (looks_like_followup) and find_people, though it says its list is limited to the evidence shown.",
+     "unverified_references": [],
+     "answer": "`normalize` lowercases text and strips accents, so \"Torrontés\" and \"torrontes\" compare equal. Every rule-based matcher and parser in the bot runs input through it before applying its regexes.\n\n**What it does** (`app/rag/text.py:39-42`):\n1. It lowercases the text.\n2. It applies Unicode NFKD decomposition, which splits accented letters into a base letter plus a combining mark.\n3. It drops the combining marks with `unicodedata.combining`, so á becomes a and ñ becomes n (`app/rag/text.py:41-42`).\n\n**Where it's used (in the evidence shown):**\n- **Retrieval tokenizer.** `tokens` normalizes the text, then splits it into words and applies stopwords, synonyms and stemming (`app/rag/text.py:56`).\n- **Intent detection.** `app/bot/intents.py` imports it at `app/bot/intents.py:9`. The module docstring says all its rules work on \"normalized text (lowercase, no accents)\" (`app/bot/intents.py:1`). Callers shown:\n  - `is_cancel` (`app/bot/intents.py:98`)\n  - `is_yes` (`app/bot/intents.py:102`)\n  - `is_thanks` (`app/bot/intents.py:110`)\n  - `looks_like_question` (`app/bot/intents.py:118`). This one checks the raw text for `?` but matches `_QUESTION` against the normalized form.\n- **Booking parsers.**\n  - `parse_date` (`app/bot/booking.py:42`). This is why patterns like `pasado manana` have no ñ (`app/bot/booking.py:44`).\n  - `parse_people` (`app/bot/booking.py:88`).\n\nThe engine (`app/bot/engine.py:82-102`, `app/bot/engine.py:207-249`) doesn't call `normalize` directly. It goes through these intent helpers.\n\n**One side effect:** because normalized input never contains ñ, the `seña` alternative in `_BOOK_INFO` can never match. Only `sena` does any work (`app/bot/intents.py:30`).\n\n**Gaps:** other intent functions such as `is_no`, `wants_booking`, `is_greeting` and `wants_human` aren't in the evidence, so I can't confirm whether they also call `normalize`. They probably do, given the module docstring, but check `app/bot/intents.py` to be sure."
+    },
+    {
+     "id": "u02",
+     "type": "usage",
+     "question": "What is MAX_DAYS_AHEAD used for?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "",
+     "unverified_references": [],
+     "answer": "`MAX_DAYS_AHEAD` is the furthest ahead a visit can be booked. It is set to 365 days at `app/bot/booking.py:28`, and `parse_date` rejects any date beyond `today + 365 days` with the error key `\"fecha_lejana\"` (`app/bot/booking.py:63-64`).\n\nHow that check reaches the user:\n\n- **Order of checks:** `parse_date` first looks for unparseable, past and too-soon dates (`MIN_DAYS_AHEAD`), then the upper limit, then closed Sundays (`app/bot/booking.py:57-66`).\n- **During the date step:** `Engine._parse` calls `booking.parse_date` (`app/bot/engine.py:254-255`). Any error is passed to `self._invalid` (`app/bot/engine.py:231-233`).\n- **Date in the first message:** `find_date` passes the `\"fecha_lejana\"` error through (`app/bot/booking.py:118-121`). `_start_booking` then appends `P.BOOKING_BAD_DATE` with the hint `P.INVALID[date_error]` instead of saving the date (`app/bot/engine.py:168-171`, `app/bot/engine.py:186-187`).\n\nThe text the user actually sees for `\"fecha_lejana\"` is in `prompts.INVALID`, which isn't in the evidence shown."
+    },
+    {
+     "id": "u03",
+     "type": "usage",
+     "question": "Which code calls build_engine?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "",
+     "unverified_references": [],
+     "answer": "Four places in the evidence call `build_engine` (defined at `app/services.py:40-46`):\n\n- **FastAPI app startup**: inside `create_app`'s `lifespan`, it runs in a threadpool with a notifier built from the Telegram channel. This happens only when no `engine` was injected; tests pass a fake one. See `app/main.py:35`.\n- **Telegram polling script**: `main` wraps it in `retry(...)` with a notifier, so startup waits out embeddings/network errors instead of exiting. See `scripts/telegram_polling.py:62`.\n- **Console chat simulator**: `main` calls `run(build_engine(get_settings()))` after optionally setting offline env vars. See `scripts/chat.py:24-26` and `scripts/chat.py:18-20`.\n- **Demo GIF recorder**: `record` calls it with temp-dir settings and a no-op notifier. See `scripts/make_demo_gif.py:46-47`.\n\n`tests/test_polling.py:68-78` exercises `polling.retry` with a stand-in `build` function. It does not call `build_engine` itself. The `if __name__ == \"__main__\": main()` blocks in `scripts/ingest.py` and `scripts/search.py` matched only on the name `main`. Nothing shown here has them calling `build_engine`."
+    },
+    {
+     "id": "c01",
+     "type": "changes",
+     "question": "What changed in the last commit?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "partial",
+     "note": "Everything it says is true, but it leaves out the change in main(): build_engine is now wrapped in retry() (the index build calls the embeddings API) and connect() replaces the inline deleteWebhook and getMe calls.",
+     "unverified_references": [],
+     "answer": "The last commit, 5e17a43f (2026-12-25, piterramon33), changes the Telegram polling script so it waits for the network instead of exiting. If Telegram rejects the bot token, it now stops with a clear message.\n\n**Retry logic in `scripts/telegram_polling.py`**\n- `RETRY_SECONDS = 5` and a new `is_temporary()` decide what counts as temporary. A Telegram 401/404 means a bad token and is not retried. Any other HTTP status error is retried, as are network errors, `openai.APIConnectionError` and `openai.InternalServerError` (`scripts/telegram_polling.py:20-27@5e17a43f`). `openai` is newly imported to support this (`scripts/telegram_polling.py:15@5e17a43f`).\n- `retry()` runs a step in a loop. On a temporary error it prints the error with the bot token masked as `<token>` and sleeps 5 seconds. Any other error is re-raised (`scripts/telegram_polling.py:30-40@5e17a43f`).\n- `connect()` calls `deleteWebhook` and then `getMe` through `retry()`, and returns the bot's username. If the token is rejected, it raises `SystemExit` telling you to check `TELEGRAM_BOT_TOKEN` in `.env`. It uses `from None` so the traceback doesn't leak the token (`scripts/telegram_polling.py:43-50@5e17a43f`).\n- The module docstring now describes the waiting behaviour (`scripts/telegram_polling.py:6@5e17a43f`).\n\n**Docs**\nBoth READMEs gained the same note: the script retries every 5 seconds while the network is down, stops if the token is rejected, and only one copy should run at a time (`README.en.md:124-126@5e17a43f`, `README.md:133-135@5e17a43f`).\n\n**Tests**\nThere is a new `tests/test_polling.py`. It has helpers that simulate a network outage (`ConnectError`) and HTTP status errors, plus a `ScriptedTelegram` fake that replays scripted results (`tests/test_polling.py:1-40@5e17a43f`). The test cases themselves come after line 40, which is not shown, so I can't describe what they assert."
+    },
+    {
+     "id": "c02",
+     "type": "changes",
+     "question": "Who last modified followup.py?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "Names the right commit, author and date. It hedges that it cannot confirm this is the last change; git log shows it is the only one.",
+     "unverified_references": [],
+     "answer": "The only commit the evidence shows for `app/rag/followup.py` is **2e458dbb by piterramon33** (2026-12-12): \"Follow-up questions: rewrite \"¿y el Chardonnay?\" with the previous question before retrieval\". That commit created the file (+62/-0), as you can see at `app/rag/followup.py:1-62@2e458dbb`.\n\nI only have this one commit, so I can't confirm it is the most recent change. A later commit could have modified the file without appearing here. Running `git log -1 -- app/rag/followup.py` would settle it.\n\nWhat that commit introduced:\n- A module docstring explaining the purpose. A follow-up question is rewritten into a standalone question before retrieval, and only the search query changes. The answer is still built from the retrieved fragments alone. (`app/rag/followup.py:1-10@2e458dbb`)\n- `REWRITE_PROMPT`, the Spanish instructions given to the rewrite model. (`app/rag/followup.py:18-25@2e458dbb`)\n- Detection heuristics for follow-ups: `_STARTS`, `_POINTS_BACK` and `MAX_SHORT_TOKENS = 2`. (`app/rag/followup.py:27-33@2e458dbb`)\n- A `Rewriter` protocol and the start of `looks_like_followup`. (`app/rag/followup.py:36-40@2e458dbb`)"
+    },
+    {
+     "id": "c03",
+     "type": "changes",
+     "question": "What changed in README.md in the last 2 commits?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "partial",
+     "note": "Everything it says is true, but it leaves out the third hunk of 605ee7a: a new bullet in the README's list of tests (test_booking_prefill.py).",
+     "unverified_references": [],
+     "answer": "The two most recent commits touching README.md are **5e17a43f** (2026-12-25), which documents the polling script's network-retry behavior, and **605ee7a2** (2026-12-16), which updates the booking and re-indexing descriptions.\n\n**5e17a43f: polling script resilience** (+3/-0)\n- Adds a note that if there's no internet, at startup or later, the script waits and retries every 5 seconds. If Telegram rejects the token, it stops and reports it. It also warns to run only one copy at a time, because Telegram doesn't allow two (`README.md:133-135@5e17a43f`).\n\n**605ee7a2: booking and re-indexing** (+8/-4)\n- **Booking row**: the description of the LLM-free state machine in `booking.py` is expanded (`README.md:28-28@605ee7a2`):\n  - If the first message already includes party size or date (e.g. «reserva para 4 personas el 15/03»), they're recorded and not asked again.\n  - If the message also asks a question («¿qué precio tiene?»), that question is answered first from the docs.\n  - Availability is never promised; the bot says the team confirms it.\n- **Automatic re-indexing**: the index used to rebuild only when `EMBED_MODEL` changed. Now it also rebuilds when the chunk size or the contents of `docs/` change. It stores a hash of what it indexed and compares it at startup, so embeddings aren't recomputed if nothing changed (`README.md:118-120@605ee7a2`).\n- A related line elsewhere now says `docs/` is re-indexed automatically when `docs/` or the embedding model changed (`README.md:193-193@605ee7a2`).\n\nThe commit message for 605ee7a2 also mentions a full price summary and grouped citations `[1, 2]`. The README hunks shown here don't cover either of those, so those changes are probably in other files."
+    },
+    {
+     "id": "c04",
+     "type": "changes",
+     "question": "What is the commit history of `strip_greeting`?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "",
+     "unverified_references": [],
+     "answer": "The evidence shows a single commit touching `strip_greeting`: it was added in f0c5eff4 (2026-12-12, piterramon33), \"No \"¡Hola!\" before every answer: prompt rule plus a guard that strips a leading greeting\" (`app/rag/retriever.py:22-26@f0c5eff4`). No later modifications appear here.\n\nWhat that commit introduced:\n- It removes the first match of `GREETING` from the text (`app/rag/retriever.py:23@f0c5eff4`).\n- If nothing matched, or the greeting was the whole text, it returns the original unchanged (`app/rag/retriever.py:24-25@f0c5eff4`).\n- Otherwise it capitalizes the first character of what remains (`app/rag/retriever.py:26@f0c5eff4`).\n\nThe commit message also mentions a prompt rule, but only this function's hunk is shown. The `GREETING` pattern isn't in the evidence either, so I can't tell you what it matches or whether it has its own history."
+    }
+   ]
+  },
+  "fixed": {
+   "counts": {
+    "correct": 26,
+    "partial": 3,
+    "wrong": 1,
+    "unanswered": 0
+   },
+   "rows": [
+    {
+     "id": "w01",
+     "type": "where",
+     "question": "Where does the bot decide how to route an incoming message: greeting, request for a person, booking flow or document search?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "Answered on the rerun of w01 to w09.",
+     "unverified_references": [],
+     "answer": "Routing happens in `Engine._route` at `app/bot/engine.py:82-102`. `handle` calls it for every message at `app/bot/engine.py:74`. The module docstring lists the same order at `app/bot/engine.py:3-11`.\n\n**Order of checks in `_route`:**\n1. Empty text gets the `EMPTY` reply (`app/bot/engine.py:84-85`).\n2. A greeting clears the conversation state and gets `WELCOME` (`app/bot/engine.py:86-88`).\n3. An explicit request for a person goes to `_handoff` (`app/bot/engine.py:89-90`).\n4. If a booking flow is already active, the message goes to the next booking step (`app/bot/engine.py:91-92`).\n5. If the bot just offered a handoff, a yes or no answer to that offer is handled next (`app/bot/engine.py:93-97`).\n6. A booking intent starts the booking flow (`app/bot/engine.py:98-99`).\n7. Thanks gets the `THANKS` reply (`app/bot/engine.py:100-101`).\n8. Anything else goes to `_answer`, which searches the docs (`app/bot/engine.py:102`). The body of `_answer` isn't in the evidence.\n\n**How each case is detected:** the checks are rule-based regex matches on normalized text in `app/bot/intents.py` (rationale at `app/bot/intents.py:1-6`):\n- `wants_human`: `app/bot/intents.py:82-83`, pattern `_HUMAN` at `app/bot/intents.py:11-16`.\n- `is_greeting`: `app/bot/intents.py:113-114`, pattern `_GREETING` at `app/bot/intents.py:35`.\n- `wants_booking`: `app/bot/intents.py:86-94`. It deliberately returns false in two cases, so those messages go to document search instead:\n  - questions *about* bookings (`_BOOK_INFO`, `app/bot/intents.py:30`);\n  - questions with a `?` that don't use strong request phrasing (`_BOOK_STRONG`, `app/bot/intents.py:25-28`).\n- `is_yes` / `is_no` / `is_thanks`: `app/bot/intents.py:101-110`.\n\nIf anything in routing raises an exception (for example an LLM or embedding failure), `handle` catches it and replies with `TECH_ERROR` (`app/bot/engine.py:75-77`)."
+    },
+    {
+     "id": "w02",
+     "type": "where",
+     "question": "Where is the limit on group size enforced when someone asks for a visit for many people?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "Answered on the rerun of w01 to w09.",
+     "unverified_references": [],
+     "answer": "The limit is checked in two places in the conversation engine. Both compare the party size against `self.settings.max_group` and hand the conversation to a person instead of continuing the booking.\n\n1. **When the first message already gives the party size.** `_start_booking` reads the number with `booking.find_people(text)`. If it exceeds `max_group`, it formats `P.HANDOFF_BIG_GROUP` and calls `_handoff` with reason `\"grupo_grande\"` (`app/bot/engine.py:160-163`). `find_people` only counts anchored mentions such as \"4 personas\", \"somos 4\" or \"para 4\" at the end of the message (`app/bot/booking.py:102-115`).\n\n2. **When the party size is answered during the flow.** In `_booking_step`, the `\"personas\"` step does the same check on the value parsed by `booking.parse_people` and triggers the same handoff (`app/bot/engine.py:241-244`). The parser itself is at `app/bot/booking.py:87-96`.\n\n`_handoff` does three things:\n- records the handoff with `store.add_handoff`;\n- clears the booking state;\n- sends an admin alert if a notifier is set.\n\nIt then returns a reply with `handoff=True` (`app/bot/engine.py:137-149`). The handoff row is inserted in `app/storage/db.py:138-144`.\n\nThe evidence doesn't show where `max_group` is defined or what its default is. That would be in the settings/config module, which isn't among the shown files."
+    },
+    {
+     "id": "w03",
+     "type": "where",
+     "question": "Where are the Spanish month names mapped to month numbers?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "Answered on the rerun of w01 to w09.",
+     "unverified_references": [],
+     "answer": "They're mapped in the `MONTHS` dict in `app/bot/booking.py:15-18`. It maps `\"enero\"` through `\"diciembre\"` to 1–12 and also accepts the variant spelling `\"setiembre\"` as 9.\n\n- **Where it's used:** `parse_date` looks the month up in this dict when the text has the form \"15 de marzo\" (optionally \"de 2027\"). If the word isn't a known month, the date is treated as unparsed (`app/bot/booking.py:54-56`). The input is passed through `normalize` first, which lowercases and strips accents (`app/bot/booking.py:42`, `app/rag/text.py:39-40`).\n- **Reverse direction:** going from number to name for display is handled by the separate `MONTH_NAMES` list, indexed 1–12 with `None` at index 0 (`app/bot/booking.py:20-21`). `format_date` uses it (`app/bot/booking.py:132-133`)."
+    },
+    {
+     "id": "w04",
+     "type": "where",
+     "question": "Where is it checked that a requested visit date is not a Sunday?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "Right place and flow. It hedges that the fecha step is not in the evidence; it is, at engine.py:254-255. Answered on the rerun of w01 to w09.",
+     "unverified_references": [],
+     "answer": "The Sunday check is in `parse_date`. After the other date validations, it rejects any date whose weekday is in `CLOSED_WEEKDAYS` and returns the error key `\"fecha_domingo\"` (`app/bot/booking.py:65-66`). `CLOSED_WEEKDAYS = {6}` is Sunday, with a comment citing \"Domingos no hay visitas\" from horarios.md (`app/bot/booking.py:29`).\n\nHow it reaches the user:\n- `find_date`, used for dates mentioned in passing, calls `parse_date`. It passes through every error except the generic `\"fecha\"`, so `\"fecha_domingo\"` survives (`app/bot/booking.py:118-121`).\n- At booking start, the engine calls `booking.find_date(text, self.today())` (`app/bot/engine.py:168`). If that returns an error, the engine adds `P.BOOKING_BAD_DATE` with the hint `P.INVALID[date_error]` (`app/bot/engine.py:186-187`).\n\nThe evidence doesn't include the handler for the \"fecha\" step of the flow, or the `prompts.INVALID` text for `\"fecha_domingo\"`. So I can't confirm here that the step-by-step date question also goes through `parse_date`, though the module docstring says each parser returns an `INVALID` key (`app/bot/booking.py:3-4`)."
+    },
+    {
+     "id": "w05",
+     "type": "where",
+     "question": "Where is a user's id turned into the hash that gets stored?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "Answered on the rerun of w01 to w09.",
+     "unverified_references": [],
+     "answer": "The id is hashed by `hash_user` in `app/storage/db.py:64-65`. It returns an HMAC-SHA256 of `\"channel:user_id\"`, keyed with the secret. It is called once per incoming message at the top of `Engine.handle` (`app/bot/engine.py:69`), which passes `self.settings.user_id_secret`.\n\nHow the hash is used after that:\n- `handle` passes the resulting `user_hash` to `get_conversation` and `log` (`app/bot/engine.py:70-72`). It is used again for the bot's reply log at `app/bot/engine.py:79`.\n- The store only ever receives the hash. Every table has a `user_hash` column instead of a raw id: conversations, messages, booking requests and handoffs (`app/storage/db.py:19-20`, `app/storage/db.py:27-29`, `app/storage/db.py:36-38`, `app/storage/db.py:47-49`).\n- The module docstring gives the reason for using a keyed HMAC rather than a plain SHA-256. Without the secret, a Telegram ID or phone number could be reversed by brute-force hashing every possible ID (`app/storage/db.py:3-5`)."
+    },
+    {
+     "id": "w06",
+     "type": "where",
+     "question": "Where is the SQLite schema of the handoffs table defined?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "Answered on the rerun of w01 to w09.",
+     "unverified_references": [],
+     "answer": "The `handoffs` table is defined in the `SCHEMA` string in `app/storage/db.py:47-55`. Its columns are:\n\n- `id`\n- `user_hash`\n- `channel`\n- `reason`: commented as `pedido | sin_resolver | grupo_grande`\n- `last_message`\n- `status`: defaults to `'abierta'`\n- `created_at`\n\nRelated code:\n- `SCHEMA` itself starts at `app/storage/db.py:18`.\n- `Store.__init__` runs it with `executescript`, using `CREATE TABLE IF NOT EXISTS` (`app/storage/db.py:80-81`).\n- Rows are written by `add_handoff` (`app/storage/db.py:138-144`) and read by `handoffs()` (`app/storage/db.py:150-152`)."
+    },
+    {
+     "id": "w07",
+     "type": "where",
+     "question": "Where are the documents split into sections by heading?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "Answered on the rerun of w01 to w09.",
+     "unverified_references": [],
+     "answer": "The split happens in `split_markdown` in `app/rag/chunk.py:61-84`. `chunk()` calls it for Markdown files only (`app/rag/chunk.py:90-91`).\n\nHow `split_markdown` works:\n- Lines starting with `>` are skipped, since they are notes for humans such as disclaimers (`app/rag/chunk.py:70-71`).\n- The first `# ` line becomes the document title (`app/rag/chunk.py:72-74`).\n- Each `## ` line starts a new section named after the heading (`app/rag/chunk.py:75-77`). Other lines go into the current section (`app/rag/chunk.py:78`).\n- Empty sections are dropped. Text before the first `##` uses the title as its heading (`app/rag/chunk.py:80-83`).\n\nOther file types:\n- PDFs and plain text are not split by heading. Each page becomes one section labelled `p. N`, or with no label for text files (`app/rag/chunk.py:92-93`).\n\nAfter the section split:\n- Every section body is cut into overlapping word windows by `split_text` (`app/rag/chunk.py:94-96`, `app/rag/chunk.py:44-58`).\n- So a long section can produce several chunks, numbered `n` within that section."
+    },
+    {
+     "id": "w08",
+     "type": "where",
+     "question": "Where is the system prompt for the answering model written?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "Answered on the rerun of w01 to w09.",
+     "unverified_references": [],
+     "answer": "The system prompt is the `SYSTEM_PROMPT` f-string constant in `app/rag/answer.py:15-26`. It is written in Spanish (rioplatense) and tells the model to:\n\n- answer only from the numbered context fragments;\n- cite each fragment as `[n]`;\n- never invent prices, dates or availability, and never confirm bookings;\n- reply exactly `NO_SE` when the fragments aren't enough.\n\n`NO_SE` is the sentinel defined just above it at `app/rag/answer.py:13`.\n\nIt is sent as the `system` message in `ApiLLM.__call__`, together with a user message that holds the numbered context and the question (`app/rag/answer.py:56-60`). The context is built by `build_context` (`app/rag/answer.py:33-34`).\n\nFollow-up rewrites don't use this prompt. `ApiLLM.rewrite` uses `rewrite_messages` from `followup.py` instead (`app/rag/answer.py:62-66`), and that file isn't in the evidence, so I can't show what that prompt says."
+    },
+    {
+     "id": "w09",
+     "type": "where",
+     "question": "Where does retrieval return nothing when even the best match scores below the minimum?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "Answered on the rerun of w01 to w09.",
+     "unverified_references": [],
+     "answer": "It's in `Rag.search` in `app/rag/retriever.py`. After the top-k lookup, it returns `[]` when there are no hits or when the first hit's score is below `settings.min_score` (`app/rag/retriever.py:91-93`).\n\nThe threshold only gates on the *best* match. It does not filter every chunk. If the top hit passes, all top-k hits are returned, including ones below `MIN_SCORE`. The docstring explains why: for \"¿un blanco para pescado?\" the FAQ scores 0.55 and the Chardonnay 0.52, and the LLM needs both (`app/rag/retriever.py:84-88`).\n\nRelated places:\n- `scripts/search.py` skips this gate on purpose. It calls `rag.index.search` directly (`scripts/search.py:32`) and marks each hit ✔/✘ against `min_score` (`scripts/search.py:34-36`), so you can calibrate the threshold.\n- The README says the threshold depends on the embedding model. It was measured at `0.54` for `gemini-embedding-2`, and the `0.30` default for `text-embedding-3-small` hasn't been calibrated (`README.en.md:188-190`, `README.en.md:106-108`)."
+    },
+    {
+     "id": "w10",
+     "type": "where",
+     "question": "Where is the secret token of a Telegram webhook request verified?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "",
+     "unverified_references": [],
+     "answer": "The check is in `TelegramChannel.verify`, `app/channels/telegram.py:24-28`. It compares the `X-Telegram-Bot-Api-Secret-Token` header against the configured `webhook_secret` with `hmac.compare_digest`, a constant-time comparison (`app/channels/telegram.py:28`).\n\nHow it's wired:\n- **Caller:** the Telegram webhook handler in `app/main.py:65-66` passes that header to `tg.verify(...)` and raises HTTP 401 \"bad secret token\" if it fails. Only after that does it parse the update and queue processing (`app/main.py:67-69`).\n- **Dev-mode bypass:** if no secret is configured, `verify` returns `True` and accepts every request (`app/channels/telegram.py:26-27`).\n- **Where the secret comes from:** the `telegram_webhook_secret` setting (`app/config.py:67`). `scripts/set_webhook.py` registers it with Telegram as `secret_token` on `setWebhook` (`scripts/set_webhook.py:42-43`). If it's empty, the script only warns that anyone who finds the URL can post to it (`scripts/set_webhook.py:35-36`)."
+    },
+    {
+     "id": "w11",
+     "type": "where",
+     "question": "Where is the signature of a WhatsApp request checked?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "",
+     "unverified_references": [],
+     "answer": "The signature is checked in the `POST /webhook/whatsapp` handler. It calls `WhatsAppChannel.verify_signature` on the raw body and returns 401 if the check fails (`app/main.py:87-89`).\n\n**Implementation** (`app/channels/whatsapp.py:38-43`):\n- It computes `\"sha256=\" + HMAC-SHA256(app_secret, body)` and compares it with the `X-Hub-Signature-256` header using `hmac.compare_digest` (`app/channels/whatsapp.py:42-43`).\n- If no app secret is configured, it returns `True` without checking anything (the \"dev mode\" bypass in `app/channels/whatsapp.py:40-41`). So signature checking only happens when `WHATSAPP_APP_SECRET` is set (`app/config.py:110`).\n\n**Related check, not a signature:** the `GET /webhook/whatsapp` subscription handshake compares `hub.verify_token` against the configured verify token (`app/main.py:76-79`, `app/channels/whatsapp.py:30-36`)."
+    },
+    {
+     "id": "w12",
+     "type": "where",
+     "question": "Where are all the fixed messages the bot sends kept?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "Right file and the same docstring. It lists only lines 1-40 of prompts.py and says so.",
+     "unverified_references": [],
+     "answer": "All of the bot's fixed messages live in `app/bot/prompts.py`. Its docstring says so: \"Every fixed message the bot sends, in one place (Rioplatense Spanish, short)\" (`app/bot/prompts.py:1`).\n\nWhat it contains, as far as the evidence shows:\n- **Greeting, empty text and thanks:** `WELCOME`, `EMPTY`, `THANKS` (`app/bot/prompts.py:3-8`).\n- **No answer in the docs:** `NOT_FOUND`, `NOT_FOUND_IN_FLOW`, `DECLINED_HANDOFF` (`app/bot/prompts.py:10-15`).\n- **Handoff:** `HANDOFF_REQUESTED`, `HANDOFF_UNRESOLVED`, `HANDOFF_BIG_GROUP`, plus the `ADMIN_ALERT` template for the admin notification (`app/bot/prompts.py:17-29`).\n- **Source line and technical error:** `SOURCE_LINE`, `TECH_ERROR` (`app/bot/prompts.py:31-35`).\n- **Booking flow:** `BOOKING_INTRO`, `BOOKING_FIRST`, `BOOKING_START` (`app/bot/prompts.py:37-40`).\n\nThe engine imports the module as `P` (`app/bot/engine.py:30`). I only have lines 1–40 of `prompts.py`, so the rest of the booking-flow messages are probably further down the file, but I haven't seen them."
+    },
+    {
+     "id": "w13",
+     "type": "where",
+     "question": "Where does the answering model fall back to another model when the provider returns an overload error?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "",
+     "unverified_references": [],
+     "answer": "The fallback happens in `ApiLLM._complete`. It loops over the configured models and moves to the next one when the call fails with a retryable HTTP status, a timeout or a connection error (`app/rag/answer.py:73-87`).\n\n- **What counts as an overload:** `RETRYABLE = {429, 500, 502, 503, 504}` (`app/rag/answer.py:40`). An `APIStatusError` with any other status is re-raised immediately. A retryable one is stored as `last_error`, and the loop logs a warning and continues (`app/rag/answer.py:78-81`, `app/rag/answer.py:87`). `APITimeoutError` and `APIConnectionError` also fall through to the next model (`app/rag/answer.py:82-83`).\n- **Model order:** the primary model comes first, then the fallbacks, with empty or duplicate entries dropped (`app/rag/answer.py:52`). The fallbacks come from `llm_fallback_models` in settings (`app/config.py:39`).\n- **Fail fast per model:** the default client uses `timeout=30, max_retries=1`, so a slow model doesn't hold up the switch (`app/rag/answer.py:49-50`).\n- **All models fail:** `_complete` re-raises the last error (`app/rag/answer.py:88`). `Engine.handle` catches it and replies with `P.TECH_ERROR` (`app/bot/engine.py:75-77`).\n- **Shared path:** both the answer call and the follow-up `rewrite` go through `_complete`, so they share the same fallback chain (`app/rag/answer.py:56-66`)."
+    },
+    {
+     "id": "h01",
+     "type": "how",
+     "question": "How is a phone number validated and cleaned in the booking flow?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "",
+     "unverified_references": [],
+     "answer": "Phone numbers are checked by `parse_phone`. It accepts only digits and common separators, requires 8–15 digits, and stores just the digits, keeping a leading `+` if there was one (`app/bot/booking.py:124-129`).\n\n**Validation and cleaning** (`app/bot/booking.py:124-129`):\n- The input is stripped of surrounding whitespace, and all non-digits are removed to count the digits (`app/bot/booking.py:125-126`).\n- The whole text must match `[+\\d\\s\\-().]+`, meaning only digits, `+`, spaces, hyphens, parentheses and dots. The digit count must be between 8 and 15 (`app/bot/booking.py:127`).\n- If both checks pass, it returns the bare digits, with `+` in front when the original started with `+`. For example, `+54 (261) 555-0101` becomes `+542615550101` (`app/bot/booking.py:128`).\n- Otherwise it returns `(None, \"telefono\")` (`app/bot/booking.py:129`). That key maps to the message \"Ese teléfono no parece válido. Escribilo con código de área, por ejemplo 261 555 0101.\" (`app/bot/prompts.py:62`).\n\n**How the engine uses it:**\n- In the `telefono` step, `_parse` calls `booking.parse_phone(text)` (`app/bot/engine.py:258`).\n- On error, `_invalid` handles the reply (`app/bot/engine.py:231-233`):\n  - If the text looks like a question, it is answered via RAG and the bot asks for the phone again (`app/bot/engine.py:263-268`).\n  - Otherwise the user gets the invalid hint plus the re-ask (`app/bot/engine.py:269-271`).\n- On success, the cleaned value is saved as `data[\"phone\"]` and the flow moves on (`app/bot/engine.py:248-249`). It later appears in the confirmation summary (`app/bot/engine.py:199-203`) and is passed to `store.add_booking` (`app/bot/engine.py:221-223`).\n- Before any parsing, \"cancelar\" and repeated booking requests are intercepted (`app/bot/engine.py:210-214`).\n\nThe README notes that the phone is stored in plain text (`README.en.md:191-192`)."
+    },
+    {
+     "id": "h02",
+     "type": "how",
+     "question": "How does the bot recognise that a message asks to talk to a person?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "Same as the function answer: right pattern and order, it says the function applying _HUMAN is 'presumably wants_human' and not shown.",
+     "unverified_references": [],
+     "answer": "It uses a plain regular expression, `_HUMAN`, not the LLM. It is checked on normalized text (lowercase, no accents) at `app/bot/intents.py:11-16`. The module says it keeps intent detection rule-based so the flows stay deterministic and testable (`app/bot/intents.py:1-5`).\n\n`_HUMAN` matches any one of three patterns:\n- **A contact verb followed later by a word for a person** (`app/bot/intents.py:12-13`).\n  - Verbs: `hablar`, `comunicar…`, `contactar…`, `pasame/pasarme/pasar…`, `deriva…`, `atiend…`, `atender`.\n  - Person words: `persona`, `humano`, `alguien`, `asesor…`, `operador…`, `agente`, `emplead…`, `encargad…`, `equipo`, `gente`.\n  - So \"quiero hablar con una persona\" matches.\n- **One of these words on its own:** `humano`, `operador(a)` or `asesor(a)` (`app/bot/intents.py:14`).\n- **The `/humano` command** at the start of the message (`app/bot/intents.py:15`).\n\nIn the engine, this check is step 2 of the routing order. It runs right after greeting/empty text and before any active booking flow, and sends the conversation to a handoff (`app/bot/engine.py:3-5`).\n\nTwo other routes also lead to a person, without the user asking:\n- A yes/no answer to \"¿te paso con una persona?\" (`app/bot/engine.py:7`).\n- `MAX_UNRESOLVED` unanswered RAG replies in a row (`app/bot/engine.py:11`). The README puts this at 2, and also lists groups over 12 as a trigger (`README.en.md:30`).\n\nWhat the evidence doesn't show is the function that applies `_HUMAN`, presumably something like `intents.wants_human`, or where the engine calls it. To confirm, look further down `app/bot/intents.py` and in `Engine.handle` in `app/bot/engine.py`."
+    },
+    {
+     "id": "h03",
+     "type": "how",
+     "question": "How is a follow-up question such as '¿y el Chardonnay?' rewritten before searching?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "",
+     "unverified_references": [],
+     "answer": "Before searching, the retriever checks whether the message looks like a follow-up. If it does, it asks the LLM to rewrite it as a complete question using the customer's previous question, and then searches with that rewrite. Only the search query changes. The answer is still written from the retrieved fragments alone, with citations (`app/rag/followup.py:7-9`).\n\n**Step by step**\n\n1. **Previous question from short-term memory.** `Engine._answer` passes `previous=self._previous_question(conv)` to `rag.answer` (`app/bot/engine.py:106`). That value is `last_q`, but only if it was stored within `followup_minutes` (`app/bot/engine.py:122-131`). After each search, the engine stores the query that was actually searched, even when no answer was found (`app/bot/engine.py:108-110`).\n\n2. **Gate.** `Rag.standalone` returns the question unchanged in three cases: there is no previous question, there is no rewriter, or `looks_like_followup` is false (`app/rag/retriever.py:101-102`). A message counts as a follow-up if any of these hold (`app/rag/followup.py:27-33`, `app/rag/followup.py:40-43`):\n   - it starts with \"y/e/tambien/entonces/pero/ah/che\";\n   - it points back (\"ese\", \"el de\", \"mismo\"…);\n   - it has 2 or fewer content tokens.\n\n   This cheap check lets standalone questions skip the extra LLM call.\n\n3. **Rewrite.** The rewriter is called as `self.rewriter(question, previous)` (`app/rag/retriever.py:104`). It defaults to the answer model's `rewrite` method if one exists. The offline model has none, so offline every question is answered on its own (`app/rag/retriever.py:48-50`). The prompt pieces are built by `rewrite_messages`, which sends `REWRITE_PROMPT` plus \"Pregunta anterior: … / Mensaje nuevo: …\" (`app/rag/followup.py:46-50`). The prompt tells the model to (`app/rag/followup.py:18-25`):\n   - complete only what is missing (the wine, the visit, the day);\n   - return already-standalone messages unchanged;\n   - not answer or add data;\n   - reply in one line.\n\n   The evidence doesn't include `ApiLLM.rewrite` itself, so I can't confirm it uses `rewrite_messages`.\n\n4. **Sanity check.** `clean_rewrite` falls back to the original question if the output is not exactly one non-empty line, is empty, or is longer than 300 chars. It also strips \"Pregunta reescrita:\"-style prefixes and quotes (`app/rag/followup.py:53-62`).\n\n5. **Failure handling.** If the rewrite call raises an exception, the error is logged and the original question is used (`app/rag/retriever.py:105-107`).\n\n6. **Search.** `answer` searches with the resulting query and returns it in `RagAnswer.query` (`app/rag/retriever.py:110-113`, `app/rag/retriever.py:39`). The engine shows the rewrite to staff on handoff, e.g. \"¿y el de 2020? (→ …)\" (`app/bot/engine.py:116-117`)."
+    },
+    {
+     "id": "h04",
+     "type": "how",
+     "question": "How does the engine decide to hand a conversation over to a person after questions it could not answer?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "",
+     "unverified_references": [],
+     "answer": "The engine counts unanswered RAG questions in a row. When the count reaches `max_unresolved`, it hands off automatically. Before that, each miss offers a handoff that the user can accept with a \"yes\" on the next message.\n\n**Counting misses**\n- In `_answer`, a resolved answer resets `conv.unresolved` to 0 (`app/bot/engine.py:111-113`).\n- An unresolved answer increments the counter (`app/bot/engine.py:114`).\n- When `conv.unresolved >= self.settings.max_unresolved`, it calls `_handoff` with reason `\"sin_resolver\"` and `P.HANDOFF_UNRESOLVED` (`app/bot/engine.py:115-118`).\n- If the question was a rewritten follow-up, the text passed to staff includes the rewrite as `\"text (→ query)\"` (`app/bot/engine.py:116-117`).\n- The module docstring summarises this rule (`app/bot/engine.py:10-11`).\n\n**Offering a handoff before the limit**\n- Below the limit, it sets `conv.state[\"offered_handoff\"] = True` and replies `P.NOT_FOUND` (`app/bot/engine.py:119-120`).\n- On the next message, `_route` pops that flag (`app/bot/engine.py:93-97`):\n  - a \"yes\" (`intents.is_yes`) triggers a `\"sin_resolver\"` handoff with `P.HANDOFF_REQUESTED`;\n  - a \"no\" gets `P.DECLINED_HANDOFF`;\n  - anything else continues routing normally.\n- An explicit request for a person (`intents.wants_human`) is checked earlier in the routing order and always hands off (`app/bot/engine.py:89-90`).\n\n**What a handoff does**\n`_handoff` (`app/bot/engine.py:137-149`):\n- records the handoff in the store;\n- clears the conversation state and resets `unresolved` to 0;\n- sends an admin alert through the notifier, ignoring any notifier failure.\n\n**What doesn't count**\nSide questions asked during a booking are answered with a direct `self.rag.answer` call and never touch the counter:\n- invalid input that looks like a question (`app/bot/engine.py:263-268`);\n- info questions in the first booking message (`app/bot/engine.py:175-180`).\n\nThe value of `max_unresolved` comes from settings, which aren't in the evidence shown."
+    },
+    {
+     "id": "h05",
+     "type": "how",
+     "question": "How are citation markers such as [1, 2] in the model's answer turned into sources for the user?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "",
+     "unverified_references": [],
+     "answer": "`Rag.answer` handles this. It extracts every number inside the bracket markers and maps each valid number to the retrieved hit at that position (1-based). It then collects those hits' chunk labels and file names and strips the markers from the text the user sees.\n\n**Step by step:**\n\n1. **Matching markers.** The `CITATION` regex matches `[2]`, grouped markers like `[1, 3]`, and adjacent ones like `[1][3]` (`app/rag/retriever.py:16-17`).\n2. **Extracting numbers.** Each matched group is split on commas and converted to `int` (`app/rag/retriever.py:115`).\n3. **Validating.** Numbers are de-duplicated with their order kept, and only those between 1 and `len(hits)` are retained (`app/rag/retriever.py:116`).\n4. **Rejecting unsupported answers.** If the model said `NO_SE`, or no valid citation remains, the result is `resolved=False` with empty text. The answer is treated as unsupported and not shown (`app/rag/retriever.py:117-119`).\n5. **Building sources.** Each valid `n` maps to `hits[n - 1].chunk`:\n   - `sources` holds the chunk's `label`, de-duplicated in order (`app/rag/retriever.py:120`). The label is `\"file › section\"`, or just the file if there is no section (`app/rag/chunk.py:28-30`).\n   - `files` holds `chunk.source`, the file name, also de-duplicated (`app/rag/retriever.py:121`).\n6. **Cleaning the text.**\n   - The markers are removed with `CITATION.sub` (`app/rag/retriever.py:122`).\n   - Commas left dangling are cleaned up, e.g. `\"28.000 [2], y\"` would otherwise become `\"28.000,, y\"` (`app/rag/retriever.py:123`).\n   - A leading greeting is stripped (`app/rag/retriever.py:124`).\n7. **Returning the result.** It is returned as a `RagAnswer` (`app/rag/retriever.py:125`):\n   - `text` is the cleaned answer.\n   - `sources` and `files` are the lists from step 5.\n   - `raw` keeps the original output with the `[n]` markers (`app/rag/retriever.py:33-37`)."
+    },
+    {
+     "id": "h06",
+     "type": "how",
+     "question": "How does the offline answer model choose which sentence to return?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "",
+     "unverified_references": [],
+     "answer": "`OfflineLLM` returns the single line or sentence from the retrieved chunks that shares the most tokens with the question, followed by that chunk's citation number. Before it looks at any line, it can refuse with `NO_SE`.\n\n**1. Vocabulary guard.** It tokenizes the question (`app/rag/answer.py:119`). If the question contains a word that meets all three of these conditions, it returns `NO_SE` (`app/rag/answer.py:121-122`):\n- it is at least 4 characters long;\n- it is not in `GENERIC`;\n- it appears nowhere in the docs.\n\nThe docs vocabulary is built lazily, once, from every chunk's `embed_text` (`app/rag/answer.py:108-116`). `GENERIC` lists question words such as \"cuanto\", \"precio\" and \"horario\" that describe the kind of answer wanted rather than the subject (`app/rag/answer.py:91-92`). The docstring explains why: this stops it quoting the wrong fact, such as answering a Syrah question with the Chardonnay's price (`app/rag/answer.py:98-101`).\n\n**2. Sentence scoring.** For each hit, numbered from 1, it splits the chunk text on newlines or after `.`, `!` or `?` (`app/rag/answer.py:124-125`). It strips leading `-`/`>` bullet characters and skips empty lines (`app/rag/answer.py:126-128`). Each line's score is the size of the overlap between the question's tokens and the line's tokens (`app/rag/answer.py:129`).\n\n**3. Selection.** Only a strictly higher score replaces the current best. On a tie, the earliest line wins, which means the earliest hit (`app/rag/answer.py:130-131`).\n\n**4. Output.** It returns `\"{best} [{n}]\"`, where `n` is the winning hit's number. If no line scored above 0, it returns `NO_SE` (`app/rag/answer.py:132`).\n\n`make_llm` uses this model when `settings.offline` is set (`app/rag/answer.py:135-137`). The model has no `rewrite` method, so in offline mode follow-up questions are not rewritten (`app/rag/retriever.py:48-50`)."
+    },
+    {
+     "id": "h07",
+     "type": "how",
+     "question": "How does the app notice that the documents changed and the index must be rebuilt?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "Right mechanism. It says it cannot see where ensure_index is called; it is called in services.build_engine (services.py:44).",
+     "unverified_references": [],
+     "answer": "The app hashes what *would* be indexed and compares that hash with one stored in the Chroma collection. If they differ, it re-ingests. Every start re-reads and re-chunks `/docs`, which is cheap. Embedding only happens when something actually changed.\n\n**How it works**\n\n- **The fingerprint.** `Rag.fingerprint` is a SHA-256 over three things (`app/rag/retriever.py:57-63`):\n  - the embedding model name,\n  - `chunk_size` and `chunk_overlap`,\n  - every chunk's `embed_text`.\n\n  So editing a document, changing the chunk settings or switching models all produce a new hash.\n- **Where it's stored.** When indexing, `VectorIndex.reset` deletes the collection and recreates it. The `embed_model` and `fingerprint` go into the collection metadata (`app/rag/index.py:39-46`). They are read back through the `embed_model` and `fingerprint` properties (`app/rag/index.py:31-37`).\n- **The check.** `ensure_index` chunks the current `/docs` and calls `ingest(chunks)` if any of these is true (`app/rag/retriever.py:72-80`):\n  - the index is empty,\n  - the stored model differs from the current embedder,\n  - the stored fingerprint differs from the freshly computed one.\n\n  Otherwise it returns the existing count.\n- **The rebuild.** `ingest` embeds all chunks, resets the collection with the new model and fingerprint, then adds the vectors (`app/rag/retriever.py:65-70`).\n\nThe module docstring states the purpose: switching models or editing `/docs` \"triggers a re-ingest instead of answering from stale vectors\" (`app/rag/index.py:3-5`).\n\nYou can also force a rebuild with `python scripts/ingest.py [--offline]`, which calls `Rag(s).ingest()` directly (`scripts/ingest.py:1-4`, `scripts/ingest.py:23-25`).\n\nThe evidence doesn't show where `ensure_index` is called, for example at engine or channel startup. That caller isn't in the retrieved files."
+    },
+    {
+     "id": "h08",
+     "type": "how",
+     "question": "How does the polling script cope with network failures?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "Also notes that the polling loop does not use is_temporary, so a 401 in the middle of a run would be retried forever. That is true: HTTPStatusError is an HTTPError.",
+     "unverified_references": [],
+     "answer": "**It waits and retries every 5 seconds instead of exiting, both at startup and while polling.** It stops for good only when Telegram rejects the token during startup.\n\n**Startup**\n- `retry()` reruns a step until it succeeds. It re-raises anything that isn't temporary. Between attempts it sleeps `RETRY_SECONDS` (5) (`scripts/telegram_polling.py:20`, `scripts/telegram_polling.py:30-40`).\n- `is_temporary()` decides what counts as temporary:\n  - `httpx` transport errors, `openai.APIConnectionError` and `openai.InternalServerError` are retried.\n  - An HTTP 401 or 404 is treated as a bad token and not retried (`scripts/telegram_polling.py:23-27`).\n- Building the index can call the embeddings API, so it is wrapped in `retry` (`scripts/telegram_polling.py:61-62`).\n- `deleteWebhook` and `getMe` are wrapped too (`scripts/telegram_polling.py:46-47`).\n- If those raise an `HTTPStatusError`, the script exits with \"Telegram rejected TELEGRAM_BOT_TOKEN … check it in .env\". It uses `from None` so the traceback can't leak the token (`scripts/telegram_polling.py:48-50`).\n\n**Polling loop**\n- Any `httpx.HTTPError` from `getUpdates` is printed, followed by a 5 s sleep and `continue` (`scripts/telegram_polling.py:70-75`).\n- The loop does not use `is_temporary`, so a 401 that appears mid-run would also be retried indefinitely.\n- A failed `send_sync` reply is logged and skipped. Polling carries on (`scripts/telegram_polling.py:81-84`).\n\n**Token redaction**\n- `httpx` error messages contain the request URL, and that URL includes the token (`app/channels/telegram.py:21-22`).\n- Every printed error therefore replaces the token with `<token>` (`scripts/telegram_polling.py:38-39`, `scripts/telegram_polling.py:73`).\n\nThe README describes the same behaviour: retry every 5 s, stop if the token is rejected (`README.en.md:124-125`)."
+    },
+    {
+     "id": "h09",
+     "type": "how",
+     "question": "How is a leading greeting such as '¡Hola!' stripped from an answer?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "Right function and pattern. It says it cannot see where strip_greeting is called; it is called at retriever.py:124.",
+     "unverified_references": [],
+     "answer": "`strip_greeting` in `app/rag/retriever.py` removes the greeting with a single regex substitution, then re-capitalises what's left (`app/rag/retriever.py:24-28`).\n\n**The pattern** (`app/rag/retriever.py:18-20`):\n```\n^\\s*¡?\\s*(hola|buenas|buen d[ií]a)\\b[^!.,?\\n]{0,15}[!.,]\\s*\n```\nIt matches only at the start of the text:\n- an optional `¡`;\n- one of `hola`, `buenas` or `buen día`/`buen dia`;\n- up to 15 more characters that are not `!.,?` or a newline;\n- one closing `!`, `.` or `,`, plus any trailing whitespace.\n\nIt is case-insensitive. The comment explains why it exists: the bot has already greeted (`prompts.WELCOME`), so a \"¡Hola! Sí, hay wifi…\" in the middle of a chat should lose the greeting. Only a short greeting up to its first punctuation mark is removed, never the answer itself.\n\n**The function** (`app/rag/retriever.py:24-28`):\n- `GREETING.sub(\"\", text, count=1)` removes at most one match.\n- If nothing matched (`rest == text`), the original text is returned unchanged. The same happens if the greeting was the whole text (`not rest`), so an answer is never emptied.\n- Otherwise the first character of the remainder is uppercased. \"¡Hola! sí, hay wifi\" becomes \"Sí, hay wifi\".\n\nThe evidence doesn't include the place where `strip_greeting` is called on the model's answer. That call is presumably elsewhere in `app/rag/retriever.py`, outside the lines shown.\n\nDon't confuse this with `intents.is_greeting` (`app/bot/intents.py:113-114`). That one checks whether the *user's* message is a greeting, and the engine answers such a message with `P.WELCOME` (`app/bot/engine.py:86-88`)."
+    },
+    {
+     "id": "h10",
+     "type": "how",
+     "question": "How is the booking summary built once every field has been collected?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "",
+     "unverified_references": [],
+     "answer": "`Engine._next_step` builds it once none of `name`, `date`, `people`, `phone` is missing. It fills the `P.SUMMARY` template, adds the confirmation question, and moves the flow to the `confirmar` step.\n\n**How it works**\n- `_next_step` checks the fields in order: `nombre`/`name`, `fecha`/`date`, `personas`/`people`, `telefono`/`phone`. For the first one missing from `data`, it sets that step and asks `P.ASK[step]` (`app/bot/engine.py:194-197`).\n- If every key is present, it sets `st[\"step\"] = \"confirmar\"` (`app/bot/engine.py:198`).\n- It then fills `P.SUMMARY` (`app/bot/engine.py:199-204`):\n  - `name` is used as stored.\n  - `date` is stored as an ISO string. It is parsed back with `date.fromisoformat` and shown with `booking.format_date`.\n  - `people` is shown with `booking.format_people`.\n  - `phone` is used as stored.\n- The reply is `prefix + summary + \" \" + P.ASK['confirmar']`, with intent `\"reserva\"` (`app/bot/engine.py:205`).\n\n**After the summary**\n`_booking_step` handles the user's answer at the `confirmar` step:\n- **Yes:** calls `store.add_booking(...)`, clears the state and replies `BOOKING_DONE` with the booking id (`app/bot/engine.py:219-225`). That inserts a `'pendiente'` row into `booking_requests` (`app/storage/db.py:129-136`).\n- **No:** discards the booking (`app/bot/engine.py:226-228`).\n- **Anything else:** treated as invalid (`app/bot/engine.py:229`).\n\n**Not in the evidence**\n- The wording of `P.SUMMARY` and `P.ASK['confirmar']` (they live in `app/bot/prompts.py`).\n- The bodies of `format_date` and `format_people` in `app/bot/booking.py`."
+    },
+    {
+     "id": "u01",
+     "type": "usage",
+     "question": "What does `normalize` do and where is it used?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "Complete list of callers in the evidence. The note about 'seña' is true: normalize removes the tilde, so that alternative in _BOOK_INFO can never match.",
+     "unverified_references": [],
+     "answer": "`normalize` lowercases a string and strips accents: \"Torrontés\" becomes \"torrontes\" and \"ñ\" becomes \"n\". It is the shared text-cleaning step for the rule-based intents, the booking parsers, follow-up detection and offline tokenization.\n\n**What it does** (`app/rag/text.py:39-42`)\n- It lowercases the text, then applies Unicode NFKD decomposition so accented letters split into a base letter plus a combining mark.\n- It then drops every combining character.\n- It does not touch punctuation. Callers strip `¿¡?!.` themselves, for example `app/bot/intents.py:118` and `app/bot/booking.py:109`.\n\n**Where it's used (in the evidence)**\n- **Tokenizer:** `tokens` normalizes the text before splitting words and dropping stopwords (`app/rag/text.py:54-60`).\n- **Intents:** imported at `app/bot/intents.py:9`. Every intent check normalizes before matching its regex:\n  - `asks_info_in_booking`, `asks_availability`, `wants_human`, `wants_booking`, `is_cancel`, `is_yes`, `is_no`, `is_thanks`, `is_greeting` and `looks_like_question` (`app/bot/intents.py:74-119`).\n  - `info_question` (`app/bot/intents.py:65-69`).\n  - The module docstring says the rules run on \"normalized text (lowercase, no accents)\" (`app/bot/intents.py:1`).\n- **Booking:**\n  - `parse_date` normalizes before matching \"pasado manana\", \"manana\" and \"hoy\" (`app/bot/booking.py:42-48`). These are written without \"ñ\" because normalize turns \"mañana\" into \"manana\".\n  - `find_people` (`app/bot/booking.py:109`).\n- **Follow-ups:** `looks_like_followup` normalizes before its regex checks (`app/rag/followup.py:42-43`).\n\n**One side effect to know about:** normalized text never contains \"ñ\". That means the `seña` alternative in `_BOOK_INFO` (`app/bot/intents.py:30`) can never match. The `sena` alternative next to it covers that case."
+    },
+    {
+     "id": "u02",
+     "type": "usage",
+     "question": "What is MAX_DAYS_AHEAD used for?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "",
+     "unverified_references": [],
+     "answer": "`MAX_DAYS_AHEAD` is the upper limit on how far ahead a visit can be booked. `parse_date` rejects any date more than that many days from today with the error key `\"fecha_lejana\"`.\n\n- **Definition:** `MAX_DAYS_AHEAD = 365` sits next to `MIN_DAYS_AHEAD = 2` (`app/bot/booking.py:27-28`).\n- **Check:** after a date is parsed, it must not be in the past, must be at least `MIN_DAYS_AHEAD` away, and must not be later than `today + MAX_DAYS_AHEAD`. It also cannot fall on a closed weekday (`app/bot/booking.py:59-66`). The max check itself is at `app/bot/booking.py:63-64`.\n\nThe resulting `\"fecha_lejana\"` error reaches the user in two ways:\n- **Date in the first message:** `find_date` passes the error through (`app/bot/booking.py:118-121`). `_start_booking` then adds `P.BOOKING_BAD_DATE` with the `P.INVALID[date_error]` hint to the intro (`app/bot/engine.py:186-187`).\n- **Date given at the `fecha` step:** `_parse` calls `parse_date` (`app/bot/engine.py:254-255`). Since the error isn't plain `\"fecha\"`, `_invalid` replies with the hint followed directly by the date question (`app/bot/engine.py:269-272`).\n\nThe actual wording of `P.INVALID[\"fecha_lejana\"]` lives in a prompts module that isn't in the evidence."
+    },
+    {
+     "id": "u03",
+     "type": "usage",
+     "question": "Which code calls build_engine?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "partial",
+     "note": "Says three places call build_engine and leaves out scripts/telegram_polling.py:62, the fourth. It adds that there may be callers it cannot see.",
+     "unverified_references": [],
+     "answer": "Three places call `build_engine` (defined at `app/services.py:40-46`):\n\n- **FastAPI app startup.** `create_app`'s `lifespan` builds the engine in a threadpool, passing the notifier from `build_notifier`. It only does this when no engine is injected, which is how tests supply a fake one (`app/main.py:35`, docstring at `app/main.py:28`). The import is at `app/main.py:16`.\n- **Console chat simulator.** `main()` calls `run(build_engine(get_settings()))` after optionally setting the offline env vars (`scripts/chat.py:18-26`).\n- **Demo GIF recorder.** `record()` builds an engine with temp `db_path`/`index_dir` settings and a no-op notifier (`scripts/make_demo_gif.py:46-47`).\n\nThe docstring at `app/services.py:1` also says the wiring is \"used by main.py and scripts/\". Other scripts (e.g., the ingest script mentioned in commit messages) aren't in the evidence, so there may be more callers I can't see."
+    },
+    {
+     "id": "c01",
+     "type": "changes",
+     "question": "What changed in the last commit?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "partial",
+     "note": "Everything it says is true, but it leaves out the change in main(): build_engine wrapped in retry() and connect() replacing the inline calls. It says it cannot see how the main loop uses connect() and retry().",
+     "unverified_references": [],
+     "answer": "The last commit, `5e17a43f` (2026-12-25, piterramon33), makes the Telegram long-polling script wait and retry when the network is down, including at startup, instead of exiting. It also stops with a clear message when Telegram rejects the bot token.\n\n**Script (`scripts/telegram_polling.py`)**\n- The module docstring now states the new behaviour (`scripts/telegram_polling.py:6-6@5e17a43f`). The script also imports `openai` (`scripts/telegram_polling.py:15-15@5e17a43f`).\n- `RETRY_SECONDS = 5` sets the wait between attempts (`scripts/telegram_polling.py:20-20@5e17a43f`).\n- `is_temporary()` decides which errors are worth retrying (`scripts/telegram_polling.py:23-27@5e17a43f`):\n  - It retries httpx errors, `openai.APIConnectionError` and `openai.InternalServerError`.\n  - It does not retry HTTP 401/404, which are Telegram's answer to a bad token.\n- `retry()` runs a step until it succeeds and re-raises any non-temporary error (`scripts/telegram_polling.py:30-40@5e17a43f`). Before printing an error it replaces the bot token with `<token>`, because httpx puts the request URL in the message (`scripts/telegram_polling.py:38-39@5e17a43f`).\n- `connect()` wraps `deleteWebhook` and `getMe` in `retry()` and returns the bot username (`scripts/telegram_polling.py:43-47@5e17a43f`). If the token is rejected, it raises `SystemExit` with a message pointing at `.env`. It uses `from None` so the traceback does not leak the token (`scripts/telegram_polling.py:48-50@5e17a43f`).\n\n**Docs**\n- Both READMEs gain the same note (`README.en.md:124-126@5e17a43f`, `README.md:133-135@5e17a43f`), in English and Spanish:\n  - It retries every 5 seconds when the network is down.\n  - It stops when the token is rejected.\n  - Only one copy should run at a time, because Telegram does not allow two.\n\n**Tests**\n- A new `tests/test_polling.py` covers the polling script (`tests/test_polling.py:1-105@5e17a43f`). It adds helpers for simulating a down network and HTTP status errors, plus a `ScriptedTelegram` fake that replays scripted results. The test cases themselves fall in the 65 diff lines that aren't shown, so I can't tell you what they assert.\n\n**Not visible:** the script diff is +39/-6, but the evidence only shows the added helpers. I can't see the removed lines, or how the main loop calls `connect()`/`retry()`."
+    },
+    {
+     "id": "c02",
+     "type": "changes",
+     "question": "Who last modified followup.py?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "correct",
+     "note": "Same commit as the function answer. Two cited line ranges are one line short of what they describe (27-32 and 35-39; the code is at 27-33 and 36-40).",
+     "unverified_references": [],
+     "answer": "The only commit I can see touching `app/rag/followup.py` is **2e458dbb** by **piterramon33** on 2026-12-12: \"Follow-up questions: rewrite \"¿y el Chardonnay?\" with the previous question before retrieval\" (`app/rag/followup.py:1-62@2e458dbb`).\n\nThat commit created the file (+62/-0). I can't confirm it's the *last* change, because no later commits appear in what I have. Running `git log -1 -- app/rag/followup.py` would settle it.\n\nWhat it added:\n- **Purpose:** the module docstring says a follow-up message is rewritten into a standalone search query using the previous question. Only the retrieval query changes; the answer still comes from the cited fragments (`app/rag/followup.py:1-9@2e458dbb`).\n- **Prompt:** a Spanish `REWRITE_PROMPT` with the rewrite rules (`app/rag/followup.py:18-25@2e458dbb`).\n- **Detection heuristics:** the `_STARTS` and `_POINTS_BACK` regexes plus `MAX_SHORT_TOKENS = 2` (`app/rag/followup.py:27-32@2e458dbb`).\n- **Interface and detector:** a `Rewriter` protocol, and the start of `looks_like_followup` (`app/rag/followup.py:35-39@2e458dbb`)."
+    },
+    {
+     "id": "c03",
+     "type": "changes",
+     "question": "What changed in README.md in the last 2 commits?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "partial",
+     "note": "Everything it says is true, but it leaves out the third hunk of 605ee7a: a new bullet in the README's list of tests (test_booking_prefill.py).",
+     "unverified_references": [],
+     "answer": "The last two commits to README.md were **5e17a43f** (2026-12-25), which documents the polling script's network-retry behaviour, and **605ee7a2** (2026-12-16), which documents smarter booking intake and content-based re-indexing.\n\n**5e17a43f: polling script resilience** (+3/-0)\n- Adds a note that if there's no internet, at startup or later, the script waits and retries every 5 seconds. If Telegram rejects the token, it stops and says so. It also warns to run only one copy at a time, since Telegram doesn't allow two (`README.md:133-135@5e17a43f`).\n\n**605ee7a2: booking and re-indexing** (+8/-4)\n- **Booking row in the features table:** extends the `booking.py` description.\n  - If the first message already includes party size or date (e.g. «reserva para 4 personas el 15/03»), the bot records them and doesn't ask again.\n  - If the message also asks a question (e.g. price), the bot answers it from the docs first.\n  - It doesn't promise availability; it says the team confirms it (`README.md:28-28@605ee7a2`).\n- **Automatic re-indexing:** previously this only triggered on an `EMBED_MODEL` change. Now it also triggers on chunk-size changes or changes to `docs/` content. A hash of what was indexed is stored and compared, so the embedding isn't paid for again when nothing changed (`README.md:118-120@605ee7a2`).\n- **Startup indexing line:** updated to match, so it now mentions changes to `docs/` as a trigger alongside the embeddings model (`README.md:193-193@605ee7a2`).\n\nThe commit message for 605ee7a2 also mentions a full price summary in the docs and grouped citations `[1, 2]`. Those aren't among the README hunks shown here, so they likely live in other files."
+    },
+    {
+     "id": "c04",
+     "type": "changes",
+     "question": "What is the commit history of `strip_greeting`?",
+     "answerer": "claude:claude-opus-5-5",
+     "grade": "wrong",
+     "note": "Says the evidence has no strip_greeting and that none of the commits shown touches it, so it cannot give its history. The function was introduced in f0c5eff (2026-12-12) and never changed since. The fixed windows carry no symbol names, so no retrieved block named it.",
+     "unverified_references": [],
+     "answer": "The evidence doesn't include `strip_greeting`. None of the commits shown (5e17a43f and 605ee7a2) add, change or mention a function by that name, so I can't give its commit history.\n\nThe only greeting-related change shown is in the RAG prompt, not a function. Commit 605ee7a2 kept the instruction \"No saludes ni te presentes: la conversación ya empezó. Respondé directo a la pregunta.\" and added a line about listing all prices (`app/rag/answer.py:25-26@605ee7a2`). That tells the model not to greet. It doesn't strip a greeting from text.\n\nIf `strip_greeting` exists, it would most likely be in `app/bot/intents.py`, which holds the text-normalising helpers such as `info_question` (`app/bot/intents.py:41-81@605ee7a2`), or in `app/rag/answer.py`. A history search scoped to that symbol or those files would be needed to answer this.\n\nNote: More files changed than are shown; narrow the question to see the rest."
+    }
+   ]
+  }
+ }
+}

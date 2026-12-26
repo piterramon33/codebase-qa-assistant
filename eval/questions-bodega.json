@@ -1,0 +1,39 @@
+{
+  "repository": "github.com/piterramon33/bodega-chatbot-mendoza at commit 5e17a43 (20 commits, 2026-12-01 to 2026-12-25), a Spanish-language winery chatbot: FastAPI, Telegram and WhatsApp channels, a RAG over docs/ with Chroma, a rule-based booking flow.",
+  "notes": "Written by the assistant after reading the code, not by the repository's author, and checked against the source and git history. gold_files and gold_symbols name where the answer lives; line ranges are read from the checkout at evaluation time. must_include is a keyword proxy for answer correctness, not a judgement of the answer.",
+  "questions": [
+    {"id": "w01", "type": "where", "question": "Where does the bot decide how to route an incoming message: greeting, request for a person, booking flow or document search?", "gold_files": ["app/bot/engine.py"], "gold_symbols": ["Engine._route"], "must_include": ["_route"]},
+    {"id": "w02", "type": "where", "question": "Where is the limit on group size enforced when someone asks for a visit for many people?", "gold_files": ["app/bot/engine.py"], "gold_symbols": ["Engine._start_booking", "Engine._booking_step"], "must_include": ["max_group"]},
+    {"id": "w03", "type": "where", "question": "Where are the Spanish month names mapped to month numbers?", "gold_files": ["app/bot/booking.py"], "gold_symbols": [], "must_include": ["booking.py"]},
+    {"id": "w04", "type": "where", "question": "Where is it checked that a requested visit date is not a Sunday?", "gold_files": ["app/bot/booking.py"], "gold_symbols": ["parse_date"], "must_include": ["parse_date"]},
+    {"id": "w05", "type": "where", "question": "Where is a user's id turned into the hash that gets stored?", "gold_files": ["app/storage/db.py"], "gold_symbols": ["hash_user"], "must_include": ["hash_user"]},
+    {"id": "w06", "type": "where", "question": "Where is the SQLite schema of the handoffs table defined?", "gold_files": ["app/storage/db.py"], "gold_symbols": [], "must_include": ["db.py"]},
+    {"id": "w07", "type": "where", "question": "Where are the documents split into sections by heading?", "gold_files": ["app/rag/chunk.py"], "gold_symbols": ["split_markdown"], "must_include": ["split_markdown"]},
+    {"id": "w08", "type": "where", "question": "Where is the system prompt for the answering model written?", "gold_files": ["app/rag/answer.py"], "gold_symbols": [], "must_include": ["answer.py"]},
+    {"id": "w09", "type": "where", "question": "Where does retrieval return nothing when even the best match scores below the minimum?", "gold_files": ["app/rag/retriever.py"], "gold_symbols": ["Rag.search"], "must_include": ["Rag.search"]},
+    {"id": "w10", "type": "where", "question": "Where is the secret token of a Telegram webhook request verified?", "gold_files": ["app/channels/telegram.py"], "gold_symbols": ["TelegramChannel.verify"], "must_include": ["verify"]},
+    {"id": "w11", "type": "where", "question": "Where is the signature of a WhatsApp request checked?", "gold_files": ["app/channels/whatsapp.py"], "gold_symbols": ["WhatsAppChannel.verify_signature"], "must_include": ["verify_signature"]},
+    {"id": "w12", "type": "where", "question": "Where are all the fixed messages the bot sends kept?", "gold_files": ["app/bot/prompts.py"], "gold_symbols": [], "must_include": ["prompts.py"]},
+    {"id": "w13", "type": "where", "question": "Where does the answering model fall back to another model when the provider returns an overload error?", "gold_files": ["app/rag/answer.py"], "gold_symbols": ["ApiLLM._complete"], "must_include": ["_complete"]},
+
+    {"id": "h01", "type": "how", "question": "How is a phone number validated and cleaned in the booking flow?", "gold_files": ["app/bot/booking.py"], "gold_symbols": ["parse_phone"], "must_include": ["parse_phone"]},
+    {"id": "h02", "type": "how", "question": "How does the bot recognise that a message asks to talk to a person?", "gold_files": ["app/bot/intents.py"], "gold_symbols": ["wants_human"], "must_include": ["wants_human"]},
+    {"id": "h03", "type": "how", "question": "How is a follow-up question such as '¿y el Chardonnay?' rewritten before searching?", "gold_files": ["app/rag/retriever.py", "app/rag/followup.py"], "gold_symbols": ["Rag.standalone", "looks_like_followup", "clean_rewrite"], "must_include": ["standalone"]},
+    {"id": "h04", "type": "how", "question": "How does the engine decide to hand a conversation over to a person after questions it could not answer?", "gold_files": ["app/bot/engine.py"], "gold_symbols": ["Engine._answer"], "must_include": ["_answer"]},
+    {"id": "h05", "type": "how", "question": "How are citation markers such as [1, 2] in the model's answer turned into sources for the user?", "gold_files": ["app/rag/retriever.py"], "gold_symbols": ["Rag.answer"], "must_include": ["Rag.answer"]},
+    {"id": "h06", "type": "how", "question": "How does the offline answer model choose which sentence to return?", "gold_files": ["app/rag/answer.py"], "gold_symbols": ["OfflineLLM.__call__"], "must_include": ["OfflineLLM"]},
+    {"id": "h07", "type": "how", "question": "How does the app notice that the documents changed and the index must be rebuilt?", "gold_files": ["app/rag/retriever.py"], "gold_symbols": ["Rag.ensure_index", "Rag.fingerprint"], "must_include": ["fingerprint"]},
+    {"id": "h08", "type": "how", "question": "How does the polling script cope with network failures?", "gold_files": ["scripts/telegram_polling.py"], "gold_symbols": ["retry", "is_temporary"], "must_include": ["retry"]},
+    {"id": "h09", "type": "how", "question": "How is a leading greeting such as '¡Hola!' stripped from an answer?", "gold_files": ["app/rag/retriever.py"], "gold_symbols": ["strip_greeting"], "must_include": ["strip_greeting"]},
+    {"id": "h10", "type": "how", "question": "How is the booking summary built once every field has been collected?", "gold_files": ["app/bot/engine.py"], "gold_symbols": ["Engine._next_step"], "must_include": ["_next_step"]},
+
+    {"id": "u01", "type": "usage", "question": "What does `normalize` do and where is it used?", "gold_files": ["app/rag/text.py", "app/bot/intents.py", "app/bot/booking.py"], "gold_symbols": ["normalize"], "must_include": ["normalize", "intents.py"]},
+    {"id": "u02", "type": "usage", "question": "What is MAX_DAYS_AHEAD used for?", "gold_files": ["app/bot/booking.py"], "gold_symbols": [], "must_include": ["booking.py"]},
+    {"id": "u03", "type": "usage", "question": "Which code calls build_engine?", "gold_files": ["app/services.py"], "gold_symbols": ["build_engine"], "must_include": ["main.py", "telegram_polling.py"]},
+
+    {"id": "c01", "type": "changes", "question": "What changed in the last commit?", "gold_files": ["scripts/telegram_polling.py", "tests/test_polling.py"], "gold_symbols": [], "must_include": ["telegram_polling.py", "test_polling.py"]},
+    {"id": "c02", "type": "changes", "question": "Who last modified followup.py?", "gold_files": ["app/rag/followup.py"], "gold_symbols": [], "must_include": ["Follow-up questions"]},
+    {"id": "c03", "type": "changes", "question": "What changed in README.md in the last 2 commits?", "gold_files": ["README.md"], "gold_symbols": [], "must_include": ["README.md"]},
+    {"id": "c04", "type": "changes", "question": "What is the commit history of `strip_greeting`?", "gold_files": ["app/rag/retriever.py"], "gold_symbols": [], "must_include": ["strips a leading greeting"]}
+  ]
+}

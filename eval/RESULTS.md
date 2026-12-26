@@ -238,6 +238,99 @@ Limits of this measurement:
   comparison with `gemini-3.5-flash-lite` is between a large and a small model as much as
   between two providers.
 
+## A second repository: bodega-chatbot-mendoza
+
+The brief asks for a repository you know well. So far the questions were about this
+project's own source, 24 files. This section uses a different one: a Spanish-language
+winery chatbot (FastAPI, Telegram and WhatsApp channels, a RAG over `docs/` with Chroma, a
+rule-based booking flow), public at
+[github.com/piterramon33/bodega-chatbot-mendoza](https://github.com/piterramon33/bodega-chatbot-mendoza).
+It was evaluated at commit `5e17a43`: 59 files, 50 of them indexed, 20 commits between
+2026-12-01 and 2026-12-25.
+
+The 30 questions are in [questions-bodega.json](questions-bodega.json), with the same split as
+before (13 where, 10 how, 3 usage, 4 what changed). **I wrote them after reading the code, not
+the repository's author**, and checked each expected file and symbol against the source and
+`git log`. One run per strategy with `claude-opus-5-5` and the same prompt as the Claude
+section, with the author's own Anthropic API key; the retrieved code, which is public, was
+sent to Anthropic's API. Every answer and its grade are in
+[answers-bodega.json](answers-bodega.json).
+
+| Measure | Function | Fixed |
+|---|---|---|
+| Correct | 26 of 30 | 26 of 30 |
+| Partial | 4 | 3 |
+| Wrong | 0 | 1 |
+| Unanswered (could not reach the API) | 0 | 0 |
+| Answers with a `path:lines` reference | 30 | 30 |
+| `path:lines` references that exist | 100% (294 of 294) | 100% (261 of 261) |
+| Those inside the evidence given to the model | 100% | 100% |
+| Answers that cite a gold file | 100% | 97% |
+| Keyword check (proxy) | 97% | 93% |
+| Correct file at rank 1 / in top 5 | 87% / 97% | 77% / 100% |
+| Correct file MRR | 0.911 | 0.867 |
+| A top-5 chunk holds the gold definition | 90% (19 of 21) | 76% (16 of 21) |
+| A top-5 chunk holds the whole gold definition | 90% (19 of 21) | 57% (12 of 21) |
+| Question routed to the right path | 100% | 100% |
+| End-to-end latency p50 / p95 (s) | 9.5 / 16.4 | 8.3 / 13.1 |
+| Retrieval latency p50 (ms) | 483 | 267 |
+| Full index time (s) | 406 | 218 |
+| Chunks in index | 426 | 136 |
+
+What this shows:
+
+- **Function chunks retrieve better here.** The correct file is at rank 1 for 87% of the
+  questions against 77%, and the whole gold definition sits in one top-5 chunk for 90%
+  against 57%. On this project's own code, rank 1 went the other way (function 83%, fixed
+  87%) while the whole-definition gap was also wide (87% against 61%). So the rank-1
+  ordering depends on the repository; the whole-definition gap did not.
+- **Answer correctness ends level again.** 26 correct with both strategies, 4 partial and
+  none wrong with function, 3 partial and 1 wrong with fixed. The wrong one is `c04` with
+  fixed windows, the history of `strip_greeting`: the windows carry no symbol names, so
+  no retrieved block named the function and the model said the evidence did not have it.
+  It is the same kind of question, failing the same way, as `c04` on this project's code.
+- **Most of the partials are in "what changed" answers.** `c01` and `c03` are partial with
+  both strategies for the same reason: each leaves out one change that the commit made (the
+  edit to `main()` in `c01`, a new bullet in the README's list of tests in `c03`). Everything
+  they do say is true. I grade a history answer partial when it leaves out a changed file
+  or hunk the question covers; a looser reader would call those two correct, which gives
+  28 correct and 2 partial for function and 28 correct, 1 partial and 1 wrong for fixed.
+  The other partials differ by strategy: `h08` and `u01` with function, `u03` with fixed.
+- **Every reference exists, and none cites by block number.** All 555 `path:lines`
+  references (294 and 261) point at lines that exist and lie inside the evidence the model
+  was given. That check only tests existence: in `c02` with fixed windows, two cited
+  ranges are one line short of the code they describe.
+- **One retrieval miss did not cost an answer.** For `w12` (where are the fixed messages
+  kept?) with function chunks, no top-5 chunk was from `prompts.py`, yet the answer is
+  correct and cites it, and every reference is inside the evidence it was given. The
+  model-free run for this strategy shows the same single miss.
+- **The model says what it cannot see, and is sometimes wrong about it.** `h08` with
+  function chunks presents as a gap that `engine.handle` has no `try` around it, while
+  saying it cannot see whether `handle` catches errors; it does (`engine.py:73-77`).
+- **The latency figures are good to a factor of two.** The same index work took 406 s and
+  218 s here and 528 s and 279 s in the model-free run earlier the same day, on a shared
+  laptop.
+  The end-to-end rows are dominated by the model call, and the fixed row uses all 30 rows
+  after the rerun described below.
+
+How the run went, and its limits:
+
+- **Nine answers were rerun.** In the first fixed-size run, Claude did not answer `w01` to
+  `w09` and the extractive listing was shown instead; the log does not say why. I reran those nine
+  alone on a fresh index of the same checkout, and all nine were answered. Their retrieval
+  was identical in both attempts. The rows in `answers-bodega.json` are the rerun's, and
+  the first attempt is not kept.
+- **One gold changed after a run.** In the model-free run, `u03` ("which code calls
+  `build_engine`?") could not be scored, because I had listed the callers as the gold files
+  and the question set points at the file that defines the symbol, as `questions.json`
+  does. I changed it to `app/services.py` before any Claude run.
+- **Same judge as before**, and the questions follow the code, so they are probably easier
+  than what a visitor to the repository would ask. None asks about behaviour at run time
+  or about the contents of `docs/`. I read all 60 answers and checked their claims, and
+  most of their line numbers, against the source; I did not check every line number.
+- **One run per strategy, and one model.** One question is 3.3 points, and a larger
+  Claude model against a small Gemini one was not tried here.
+
 ## What these numbers do not show
 
 - **The first two tables above use the extractive answerer.** Its keyword check (function
@@ -261,8 +354,9 @@ Limits of this measurement:
   and a one-line class header is down-weighted unless the class is named. Bugs were also
   fixed between the runs, and the repository grew from 277 to 297 function chunks. Treat
   the final figures as optimistic for a repository the rules have not seen.
-- **One small repository.** The questions were written by the author of the code. Ranking
-  a file in the top 5 of 24 is much easier than in a repository with thousands.
+- **Two small repositories.** The first question set was written by the author of the
+  code, the second by the assistant after reading it. Ranking a file in the top 5 of 24, or
+  of 50, is much easier than in a repository with thousands.
 - History questions count as "correct file" when any gold file appears among the files
   that changed.
 
@@ -280,6 +374,13 @@ codeqa eval --repo ../codeqa-eval-repo --questions eval/questions.json --strateg
 # the same with Claude (ANTHROPIC_API_KEY must be set; the retrieved code is sent to Anthropic)
 codeqa eval --repo ../codeqa-eval-repo --questions eval/questions.json --strategy function \
   --provider claude --pause 1 --out answers-claude-function.json
+
+# the second repository, frozen at the commit that was measured
+git clone https://github.com/piterramon33/bodega-chatbot-mendoza ../bodega
+git -C ../bodega checkout 5e17a43
+codeqa eval --repo ../bodega --questions eval/questions-bodega.json --compare --no-llm
+codeqa eval --repo ../bodega --questions eval/questions-bodega.json --strategy function \
+  --provider claude --pause 1 --out answers-bodega-function.json
 
 # adds a commit to the repository it is given, so use a fresh copy
 python eval/make_eval_repo.py ../codeqa-bench-repo

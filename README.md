@@ -123,6 +123,13 @@ codeqa eval --repo ../codeqa-eval-repo --questions eval/questions.json --compare
 ranges are read from the checkout when the evaluation runs, so they cannot go stale
 silently. A question whose gold symbol no longer exists is reported and not scored.
 
+`eval/questions-bodega.json` holds 30 more, about a second, public repository
+([bodega-chatbot-mendoza](https://github.com/piterramon33/bodega-chatbot-mendoza) at commit
+`5e17a43`). I wrote them after reading its code; its author did not. With Claude answering,
+function chunks and fixed windows both gave 26 of 30 correct answers, and function chunks
+retrieved the whole gold definition more often (90% against 57%). Details and limits are in
+`eval/RESULTS.md`.
+
 | Measure | How it is computed |
 |---|---|
 | Correct file found | A gold file is among the top k retrieved chunks (rank 1, top k, MRR) |
