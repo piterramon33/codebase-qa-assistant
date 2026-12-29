@@ -28,6 +28,8 @@ dependencies = [
 # Written answers: the Claude SDK, and the OpenAI SDK for Gemini and other compatible endpoints.
 # Without these, or without a key, answers are extractive.
 llm = ["anthropic>=2.14", "openai>=1.40"]
+# `codeqa serve`: the index as tools for Claude Code, Claude Desktop or any other MCP client.
+mcp = ["mcp>=2.4,<3"]
 dev = ["pytest>=8.0"]
 
 [project.scripts]

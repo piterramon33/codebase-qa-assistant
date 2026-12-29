@@ -1,4 +1,4 @@
-"""Command line: ``codeqa index | ask | status | eval``."""
+"""Command line: ``codeqa index | ask | status | eval | serve``."""
 
 from __future__ import annotations
 
@@ -163,6 +163,24 @@ def cmd_eval(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_serve(args: argparse.Namespace) -> int:
+    from .mcp_server import Workspace, WorkspaceError, serve  # keeps the mcp package optional
+
+    try:
+        serve(
+            Workspace(
+                args.repo,
+                strategy=args.strategy,
+                embedder=args.embedder,
+                index_dir=args.index_dir,
+                refresh_seconds=args.refresh_seconds,
+            )
+        )
+    except WorkspaceError as exc:
+        raise SystemExit(str(exc)) from exc
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="codeqa", description="Ask questions about a code repository.")
     common = argparse.ArgumentParser(add_help=False)
@@ -205,6 +223,24 @@ def build_parser() -> argparse.ArgumentParser:
     evaluate.add_argument("--pause", type=float, default=0.0, metavar="S", help="wait between questions (rate limits)")
     evaluate.add_argument("--out", help="write per-question results as JSON")
     evaluate.set_defaults(run=cmd_eval)
+
+    serve = sub.add_parser(
+        "serve",
+        parents=[common],
+        help="serve the index to MCP clients (Claude Code, Claude Desktop) over stdio",
+        description=(
+            "Run an MCP server for one repository. It returns code and history as evidence and calls no "
+            "language model. Index the repository first with `codeqa index`, or the first tool call builds it."
+        ),
+    )
+    serve.add_argument(
+        "--refresh-seconds",
+        type=float,
+        default=10.0,
+        metavar="S",
+        help="update the index from changed files at most this often when a tool is used; 0 turns it off (default 10)",
+    )
+    serve.set_defaults(run=cmd_serve)
     return parser
 
 

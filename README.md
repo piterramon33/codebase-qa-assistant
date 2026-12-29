@@ -111,6 +111,55 @@ function exceeds 120 lines. Fixed windows find the right file about as often. Th
 figures come from one small repository and the ranking was tuned on these questions; see
 [eval/RESULTS.md](eval/RESULTS.md) for the untuned first run and what was not measured.
 
+## Use it from Claude Code or Claude Desktop (MCP)
+
+`codeqa serve` exposes the index as tools over the Model Context Protocol, so an MCP
+client can look things up in a repository while it works. The server never calls a
+language model and needs no API key: it returns evidence (code with `path:start-end`
+labels, commit hunks) and the client's own model writes the answer.
+
+```bash
+uv sync --python 3.13 --extra mcp          # or: pip install -e ".[mcp]"
+codeqa index --repo /path/to/repo           # optional, but the first call is slow without it
+claude mcp add codeqa -- codeqa serve --repo /path/to/repo
+```
+
+Use an absolute path for `--repo`: the client starts the server from its own folder. If
+`codeqa` is not on the client's `PATH`, give the interpreter instead:
+`claude mcp add codeqa -- /path/to/venv/python -m codeqa.cli serve --repo /path/to/repo`.
+Any other MCP client takes the same command and arguments in its own configuration file.
+
+| Tool | Use it for |
+|---|---|
+| `search_code(query, k=8, neighbours=True)` | "Where is X implemented?": hybrid search, plus the imports and callers of the top hits |
+| `find_definition(symbol)` | The whole definition of a function, method or class (`Class.method` works), with its callers; suggests the closest name when none matches |
+| `what_changed(question)` | Recent commits, or the history of one symbol, with the hunks that touched it |
+| `index_status()` | What is indexed, from which commit, and whether the index is current |
+| `reindex(full=False)` | Re-read files now; `full=True` rebuilds the index |
+
+Things worth knowing:
+
+- **Freshness.** Before a call, the server re-reads the files that changed since the index
+  was built, at most every `--refresh-seconds` (default 10; `0` turns it off, so only
+  `reindex` updates). The tools never touch the repository, but they do update the cache
+  index in `~/.codeqa` (or `--index-dir`), so they are not read-only on disk.
+- **First call.** With no index yet, the first search builds it. On a 50-file repository
+  that took about ten minutes on a heavily loaded laptop, and some clients give up on a
+  call that slow. Run `codeqa index` once first, with the same `--strategy`, `--embedder`
+  and `--index-dir` you give `serve`. `index_status` never builds anything.
+- **Local only.** The server speaks stdio, opens no port, and sends nothing anywhere. The
+  repository is fixed by `--repo`, and no tool takes a file path. The client's model does
+  see whatever code the tools return.
+- **Several clients.** Each call opens and closes the index, so two windows on one
+  repository do not lock each other out. A `codeqa ask` running at the same moment on the
+  same index can, briefly; the tool then says so and can be retried.
+- **What was checked.** The tests drive the tools in process and through a real stdio
+  subprocess. A separate client also called `index_status`, `search_code`,
+  `find_definition` and `what_changed` over stdio on the 50-file bodega repository used in
+  the evaluation below, including a misspelt symbol and an empty query (returned as an
+  error result, not a crash). `reindex` is covered by the tests only. Nothing here
+  measures how good the answers a client writes from these tools are.
+
 ## Evaluation
 
 ```bash
