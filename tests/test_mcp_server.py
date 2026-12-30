@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
@@ -169,6 +170,20 @@ def test_a_user_error_reaches_the_model_as_an_error_result(repo):
     result = run(main())
     assert result.is_error
     assert "query must be a non-empty string" in result.content[0].text
+
+
+@needs_mcp
+def test_starting_the_server_does_not_load_the_vector_libraries(repo):
+    """They take long to import, and a client gives up on a server that is slow to start."""
+    code = (
+        "import sys\n"
+        "import codeqa.cli\n"
+        "from codeqa.mcp_server import Workspace, build_server\n"
+        f"build_server(Workspace({str(repo.root)!r}, embedder='hash'))\n"
+        "print([m for m in ('qdrant_client', 'fastembed', 'onnxruntime', 'grpc') if m in sys.modules])\n"
+    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert done.stdout.strip() == "[]"
 
 
 @needs_mcp

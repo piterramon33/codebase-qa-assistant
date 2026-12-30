@@ -129,6 +129,16 @@ Use an absolute path for `--repo`: the client starts the server from its own fol
 `claude mcp add codeqa -- /path/to/venv/python -m codeqa.cli serve --repo /path/to/repo`.
 Any other MCP client takes the same command and arguments in its own configuration file.
 
+**Startup timeout.** Claude Code gives a server 30 seconds to start, set by `MCP_TIMEOUT`
+in milliseconds. The server keeps the vector libraries out of its start-up, but loading the
+MCP SDK alone can pass 30 seconds on a slow or busy machine. If `/mcp` reports that
+`codeqa` failed to connect, raise it (for example `MCP_TIMEOUT=600000`) and start a new
+terminal.
+
+**Model cache.** If your embedding model is cached somewhere other than the default, pass
+that folder explicitly so the server finds it:
+`claude mcp add codeqa -e FASTEMBED_CACHE_PATH=/path/to/cache -- codeqa serve --repo ...`
+
 | Tool | Use it for |
 |---|---|
 | `search_code(query, k=8, neighbours=True)` | "Where is X implemented?": hybrid search, plus the imports and callers of the top hits |
@@ -146,7 +156,8 @@ Things worth knowing:
 - **First call.** With no index yet, the first search builds it. On a 50-file repository
   that took about ten minutes on a heavily loaded laptop, and some clients give up on a
   call that slow. Run `codeqa index` once first, with the same `--strategy`, `--embedder`
-  and `--index-dir` you give `serve`. `index_status` never builds anything.
+  and `--index-dir` you give `serve`. `index_status` never builds anything. Even with an
+  index, the first call of a session is slower than the rest: the vector libraries load then.
 - **Local only.** The server speaks stdio, opens no port, and sends nothing anywhere. The
   repository is fixed by `--repo`, and no tool takes a file path. The client's model does
   see whatever code the tools return.

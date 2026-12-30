@@ -6,7 +6,9 @@ import uuid
 from collections.abc import Sequence
 from pathlib import Path
 
-from qdrant_client import QdrantClient, models
+# qdrant_client is imported when an index is first opened, not here. It is slow to load
+# (it pulls in numpy, grpc and, if present, fastembed and onnxruntime), and `codeqa serve`
+# has to answer its client's handshake within that client's startup timeout.
 
 COLLECTION = "chunks"
 
@@ -17,6 +19,9 @@ def _point_id(chunk_id: str) -> str:
 
 class VectorIndex:
     def __init__(self, path: Path | str, dim: int) -> None:
+        from qdrant_client import QdrantClient, models
+
+        self._models = models
         self._client = QdrantClient(path=str(path))
         if not self._client.collection_exists(COLLECTION):
             self._client.create_collection(
@@ -33,7 +38,7 @@ class VectorIndex:
             self._client.upsert(
                 COLLECTION,
                 points=[
-                    models.PointStruct(
+                    self._models.PointStruct(
                         id=_point_id(chunk_id),
                         vector=list(vector),
                         payload={"chunk_id": chunk_id, "path": path},
